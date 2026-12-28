@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/dobrevit/nft-tui/internal/model"
 )
@@ -271,9 +270,11 @@ func TestComment(t *testing.T) {
 	}
 }
 
-// Large rulesets are usually long lists of similar rules.
+// Large rulesets are usually long lists of similar rules. Comparing each with
+// all before it would take minutes, so count that rather than the time, which
+// depends on the machine.
 func TestLarge(t *testing.T) {
-	const n = 50000
+	const n = 5000
 	var b strings.Builder
 	b.WriteString("base c\n")
 	for i := range n {
@@ -281,13 +282,19 @@ func TestLarge(t *testing.T) {
 	}
 	b.WriteString("ip saddr 10.0.1.0/24 tcp dport 22 drop\nip saddr 10.0.1.7 tcp dport 22 drop\n")
 	rs := ruleset(model.FamilyINet, b.String())
-	start := time.Now()
-	got := found(rs)
-	t.Log(time.Since(start))
-	if got != fmt.Sprintf("never runs %d by %d", n+2, 256+8) {
+	if got := found(rs); got != fmt.Sprintf("never runs %d by %d", n+2, 256+8) {
 		t.Error(got)
 	}
-	if d := time.Since(start); d > 10*time.Second {
-		t.Errorf("took %v", d)
+
+	x := newIndex()
+	for i, r := range rs.Tables[0].Chains[0].Rules {
+		p := parse(r)
+		x.find(p.pre)
+		for _, e := range p.ends {
+			x.add(&covering{end: e, rule: r, order: i})
+		}
+	}
+	if x.compared > 2*n {
+		t.Errorf("%d comparisons for %d rules", x.compared, n)
 	}
 }

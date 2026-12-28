@@ -315,6 +315,8 @@ type index struct {
 	by   map[string][]*covering
 	wide []*covering // those that don't fit in by
 	all  []*covering
+
+	compared int // how many rules find looked at, for the test
 }
 
 func newIndex() *index { return &index{by: map[string][]*covering{}} }
@@ -407,6 +409,7 @@ func (x *index) find(when []clause) *covering {
 			if best != nil && c.order >= best.order {
 				return // they are in order
 			}
+			x.compared++
 			if !c.void && coversAll(c.when, when) {
 				best = c
 				return
