@@ -52,10 +52,22 @@ func FuzzRenderRule(f *testing.F) {
 		// has no expressions) but must never contain a NUL byte —
 		// we'd be silently embedding raw network data into a string
 		// that downstream callers paste into nft scripts.
+		quoted := false
 		for i := 0; i < len(out.NFT); i++ {
-			if out.NFT[i] == 0 {
-				t.Fatalf("rendered NFT contains NUL byte at offset %d: %q", i, out.NFT)
+			switch c := out.NFT[i]; {
+			case c < 0x20 || c >= 0x7f:
+				t.Fatalf("rendered NFT contains byte %#x at offset %d: %q", c, i, out.NFT)
+			case c == '"':
+				quoted = !quoted
+			case c == ';' && !quoted:
+				t.Fatalf("rendered NFT contains a statement separator: %q", out.NFT)
 			}
+		}
+		if quoted {
+			t.Fatalf("unbalanced quotes: %q", out.NFT)
+		}
+		if HasPlaceholder(out.NFT) && !out.HasUnknownExpr {
+			t.Fatalf("placeholder not flagged: %q", out.NFT)
 		}
 	})
 }

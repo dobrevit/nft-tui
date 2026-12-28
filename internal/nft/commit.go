@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dobrevit/nft-tui/internal/model"
 	"github.com/dobrevit/nft-tui/internal/staged"
 )
 
@@ -45,6 +46,9 @@ func (c *Committer) DryRun(ctx context.Context, ops []staged.Op) error {
 	if len(ops) == 0 {
 		return nil
 	}
+	if err := checkTargets(ops); err != nil {
+		return err
+	}
 	path, cleanup, err := writeStagedFile(ops)
 	if err != nil {
 		return err
@@ -65,6 +69,9 @@ func (c *Committer) Commit(ctx context.Context, ops []staged.Op) (auditPath stri
 	if len(ops) == 0 {
 		return "", ErrNoChanges
 	}
+	if err := checkTargets(ops); err != nil {
+		return "", err
+	}
 	path, cleanup, err := writeStagedFile(ops)
 	if err != nil {
 		return "", err
@@ -76,6 +83,10 @@ func (c *Committer) Commit(ctx context.Context, ops []staged.Op) (auditPath stri
 		return "", fmt.Errorf("dry-run failed before commit: %w", err)
 	}
 	if err := c.run(ctx, "-f", path); err != nil {
+		if ctx.Err() != nil {
+			// We killed nft; the kernel may have the transaction already.
+			return "", fmt.Errorf("commit timed out, outcome unknown — reload with R before retrying: %w", err)
+		}
 		return "", fmt.Errorf("commit failed: %w", err)
 	}
 	if c.AuditDir == "" {
@@ -83,7 +94,7 @@ func (c *Committer) Commit(ctx context.Context, ops []staged.Op) (auditPath stri
 	}
 	archived, err := archive(path, c.AuditDir)
 	if err != nil {
-		return "", err
+		return "", &AuditError{err}
 	}
 	// Also append a structured entry to the rolling audit.log. Best
 	// effort: a failure here doesn't undo the (successful) commit;
@@ -95,9 +106,37 @@ func (c *Committer) Commit(ctx context.Context, ops []staged.Op) (auditPath stri
 		File: filepath.Base(archived),
 		Body: scriptFromOps(ops),
 	}); auditErr != nil {
-		return archived, fmt.Errorf("commit succeeded but audit log write failed: %w", auditErr)
+		return archived, &AuditError{auditErr}
 	}
 	return archived, nil
+}
+
+// AuditError reports that a commit WAS applied but could not be fully
+// recorded. Callers must not treat it as a failed commit: retrying would
+// apply the same changes twice.
+type AuditError struct{ Err error }
+
+func (e *AuditError) Error() string {
+	return "commit applied, but the audit record is incomplete: " + e.Err.Error()
+}
+
+func (e *AuditError) Unwrap() error { return e.Err }
+
+// checkTargets refuses ops whose table or chain name can't be written as
+// a plain nft identifier. The names come from the kernel, where any
+// process with CAP_NET_ADMIN in the namespace can create a chain called
+// `x; flush ruleset`; interpolating that would run the attacker's
+// statement along with the operator's.
+func checkTargets(ops []staged.Op) error {
+	for _, op := range ops {
+		_, table, chain := op.Target()
+		for _, name := range []string{table, chain} {
+			if name != "" && !model.ValidIdent(name) {
+				return fmt.Errorf("refusing to build an nft script with the name %q: not a valid nft identifier", name)
+			}
+		}
+	}
+	return nil
 }
 
 // scriptFromOps renders the staged Op list as the canonical nft
@@ -127,10 +166,24 @@ var ErrNoChanges = errors.New("no staged changes to commit")
 // content. (Counters are lost on restore — they're not part of the
 // ruleset declaration.)
 func (c *Committer) Snapshot(ctx context.Context, path string) error {
+	_, err := c.snapshotFile(ctx, path)
+	return err
+}
+
+// snapshotTo is Snapshot for rollback files: it creates the directory
+// and returns the script so the caller needn't trust the file later.
+func (c *Committer) snapshotTo(ctx context.Context, path string) ([]byte, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("create rollback dir: %w", err)
+	}
+	return c.snapshotFile(ctx, path)
+}
+
+func (c *Committer) snapshotFile(ctx context.Context, path string) ([]byte, error) {
 	bin := c.bin()
 	out, err := exec.CommandContext(ctx, bin, "list", "ruleset").Output()
 	if err != nil {
-		return fmt.Errorf("%s list ruleset: %w", bin, exitDetail(err))
+		return nil, fmt.Errorf("%s list ruleset: %w", bin, exitDetail(err))
 	}
 
 	host, _ := os.Hostname()
@@ -139,10 +192,38 @@ func (c *Committer) Snapshot(ctx context.Context, path string) error {
 		time.Now().Format(time.RFC3339), host, os.Getuid(),
 	)
 	body := append([]byte(header), out...)
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		return fmt.Errorf("write snapshot %s: %w", path, err)
+	if err := writeFileAtomic(path, body); err != nil {
+		return nil, fmt.Errorf("write snapshot %s: %w", path, err)
 	}
-	return nil
+	return body, nil
+}
+
+// writeFileAtomic writes data to path with mode 0600 via a temp file and
+// rename. We typically run as root and path may be somewhere shared like
+// /tmp, so an existing file or symlink there is replaced, never written
+// through; and a crash can't leave a truncated snapshot behind.
+func writeFileAtomic(path string, data []byte) error {
+	if fi, err := os.Lstat(path); err == nil && !fi.Mode().IsRegular() && fi.Mode()&os.ModeSymlink == 0 {
+		return errors.New("exists and is not a regular file")
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".nft-tui-*") // mode 0600
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+	}
+	return err
 }
 
 // Restore replaces the live ruleset with the contents of path,
@@ -156,7 +237,7 @@ func (c *Committer) Snapshot(ctx context.Context, path string) error {
 // kernel is not touched if validation fails.
 //
 // CAUTION: this is the most destructive operation in the tool. The UI
-// wraps it in a 60-second dead-man's switch (see internal/ui/deadman).
+// goes through GuardedRestore, which adds a dead-man's switch.
 // Direct callers must understand they're committing to "wipe and
 // replace" semantics.
 func (c *Committer) Restore(ctx context.Context, path string) error {
@@ -164,6 +245,11 @@ func (c *Committer) Restore(ctx context.Context, path string) error {
 	if err != nil {
 		return fmt.Errorf("read snapshot %s: %w", path, err)
 	}
+	return c.restoreScript(ctx, body)
+}
+
+// restoreScript is Restore for a script already in memory.
+func (c *Committer) restoreScript(ctx context.Context, body []byte) error {
 	script := append([]byte("flush ruleset\n"), body...)
 
 	if err := c.runStdin(ctx, script, "-c", "-f", "-"); err != nil {
@@ -264,7 +350,7 @@ func writeStagedFile(ops []staged.Op) (path string, cleanup func(), err error) {
 // archive copies src into auditDir as audit-YYYYMMDD-HHMMSS.nft.
 // The destination directory is created if missing.
 func archive(src, auditDir string) (string, error) {
-	if err := os.MkdirAll(auditDir, 0o750); err != nil {
+	if err := os.MkdirAll(auditDir, 0o700); err != nil {
 		return "", fmt.Errorf("create audit dir: %w", err)
 	}
 	// Millisecond resolution: two commits inside the same second can't
@@ -298,14 +384,16 @@ func copyFile(src, dst string) error {
 }
 
 // DefaultAuditDir returns the recommended audit directory:
-// $XDG_STATE_HOME/nft-tui or $HOME/.local/state/nft-tui.
+// $XDG_STATE_HOME/nft-tui or $HOME/.local/state/nft-tui, or
+// /var/lib/nft-tui when there is no home. Never a predictable name under
+// /tmp: whoever creates that first owns our audit log.
 func DefaultAuditDir() string {
 	if d := os.Getenv("XDG_STATE_HOME"); d != "" {
 		return filepath.Join(d, "nft-tui")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return filepath.Join(os.TempDir(), "nft-tui")
+		return "/var/lib/nft-tui"
 	}
 	return filepath.Join(home, ".local", "state", "nft-tui")
 }

@@ -127,7 +127,7 @@ func (e *Explorer) refreshMonitorSpark() {
 	}
 	buf := e.sparkBuffers[ruleKey(r)]
 	header := fmt.Sprintf("rule %s %s › %s  handle %d",
-		r.Chain.Table.Family, r.Chain.Table.Name, r.Chain.Name, r.Handle)
+		r.Chain.Table.Family, esc(r.Chain.Table.Name), esc(r.Chain.Name), r.Handle)
 	e.monitorSpark.SetText(header + "\n" + formatSparkline(buf, "pps"))
 }
 
@@ -232,12 +232,12 @@ func (e *Explorer) populateMonitorTable(rows []monitorRow) {
 	for i, mr := range rows {
 		chainLabel := fmt.Sprintf("%s %s › %s",
 			mr.chain.Table.Family, mr.chain.Table.Name, mr.chain.Name)
-		e.monitorTable.SetCell(i+1, 0, dataCell(chainLabel))
+		e.monitorTable.SetCell(i+1, 0, dataCell(esc(chainLabel)))
 		e.monitorTable.SetCell(i+1, 1, dataCell(fmt.Sprintf("%d", mr.rule.Handle)))
 		e.monitorTable.SetCell(i+1, 2, dataCell(humanRate(mr.rule.Counter.PPS(elapsed), "pps")))
 		e.monitorTable.SetCell(i+1, 3, dataCell(humanRate(mr.rule.Counter.BPS(elapsed), "B/s")))
 		e.monitorTable.SetCell(i+1, 4, dataCell(humanCount(mr.rule.Counter.DeltaPackets)))
-		e.monitorTable.SetCell(i+1, 5, dataCell(truncate(mr.rule.NFT, 70)))
+		e.monitorTable.SetCell(i+1, 5, dataCell(esc(truncate(mr.rule.NFT, 70))))
 	}
 	// Keep the sparkline pane in sync with whatever is selected.
 	e.refreshMonitorSpark()

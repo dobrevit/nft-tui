@@ -33,10 +33,12 @@ follow-ups.
 - **Staged edits** (`--write`): `a` add, `o`/`O` insert, `e` edit, `d` delete;
   `D` opens the diff page; F3 dry-runs via `nft -c`, F2 commits via `nft -f`
 - **Form + raw editor**, F8 toggles. The form covers the common-case fields;
-  raw mode handles 100% of nftables
+  raw mode handles 100% of nftables. Clauses nft-tui can't decode are shown as
+  `<…>` placeholders, which nft refuses, so an edit can't silently drop them
 - **Snapshot / restore** via `:w <path>` / `:r <path>`. Restore is guarded by a
-  60-second dead-man's switch that auto-rolls-back if not confirmed — recovers
-  from SSH-lockout scenarios automatically
+  60-second dead-man's switch that auto-rolls-back if not confirmed, or if
+  nft-tui exits or loses its terminal first — recovers from SSH-lockout
+  scenarios automatically. Requires `--write`
 - **Audit log** in `$XDG_STATE_HOME/nft-tui/` — per-commit nft files plus a
   rolling `audit.log` with timestamp / UID / username / action / payload
 - **Themes** (`default`, `high-contrast`, `mono`) via `--theme`

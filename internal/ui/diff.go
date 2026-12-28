@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 
+	"github.com/dobrevit/nft-tui/internal/nft"
 	"github.com/dobrevit/nft-tui/internal/staged"
 )
 
@@ -144,7 +146,7 @@ func (e *Explorer) refreshDryRunStatus() {
 	case dryRunPass:
 		e.diffStatus.SetText("[green]dry-run: ✓ OK — safe to commit[-]")
 	case dryRunFail:
-		e.diffStatus.SetText("[red]dry-run: ✗ FAILED[-]\n" + e.dryRunErr)
+		e.diffStatus.SetText("[red]dry-run: ✗ FAILED[-]\n" + escLines(e.dryRunErr))
 	}
 }
 
@@ -161,43 +163,43 @@ func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 		switch v := op.(type) {
 		case *staged.AddRule:
 			fmt.Fprintf(&b, "[green]+ add[-]   %s %s %s\n      %s",
-				v.Family, v.Table, v.Chain, v.Body)
+				v.Family, esc(v.Table), esc(v.Chain), escLines(v.Body))
 			if v.Comment != "" {
-				fmt.Fprintf(&b, ` comment %q`, v.Comment)
+				fmt.Fprintf(&b, ` comment "%s"`, esc(v.Comment))
 			}
 			b.WriteByte('\n')
 
 		case *staged.InsertRule:
 			fmt.Fprintf(&b, "[green]+ insert[-] %s %s %s @position %d\n      %s",
-				v.Family, v.Table, v.Chain, v.Position, v.Body)
+				v.Family, esc(v.Table), esc(v.Chain), v.Position, escLines(v.Body))
 			b.WriteByte('\n')
 
 		case *staged.DeleteRule:
 			fmt.Fprintf(&b, "[red]- delete[-]  %s %s %s handle %d",
-				v.Family, v.Table, v.Chain, v.Handle)
+				v.Family, esc(v.Table), esc(v.Chain), v.Handle)
 			if old := e.lookupRuleNFT(string(v.Family), v.Table, v.Chain, v.Handle); old != "" {
-				fmt.Fprintf(&b, "\n      [red]was:[-] %s", old)
+				fmt.Fprintf(&b, "\n      [red]was:[-] %s", esc(old))
 			}
 			b.WriteByte('\n')
 
 		case *staged.ReplaceRule:
 			fmt.Fprintf(&b, "[yellow]~ replace[-] %s %s %s handle %d\n",
-				v.Family, v.Table, v.Chain, v.Handle)
+				v.Family, esc(v.Table), esc(v.Chain), v.Handle)
 			if old := e.lookupRuleNFT(string(v.Family), v.Table, v.Chain, v.Handle); old != "" {
-				fmt.Fprintf(&b, "      [red]- %s[-]\n", old)
+				fmt.Fprintf(&b, "      [red]- %s[-]\n", esc(old))
 			}
-			fmt.Fprintf(&b, "      [green]+ %s[-]", v.Body)
+			fmt.Fprintf(&b, "      [green]+ %s[-]", escLines(v.Body))
 			if v.Comment != "" {
-				fmt.Fprintf(&b, ` comment %q`, v.Comment)
+				fmt.Fprintf(&b, ` comment "%s"`, esc(v.Comment))
 			}
 			b.WriteByte('\n')
 
 		case *staged.FlushChain:
 			fmt.Fprintf(&b, "[red]flush[-]    %s %s %s\n",
-				v.Family, v.Table, v.Chain)
+				v.Family, esc(v.Table), esc(v.Chain))
 
 		default:
-			fmt.Fprintf(&b, "%s\n", op.Describe())
+			fmt.Fprintf(&b, "%s\n", escLines(op.Describe()))
 		}
 		b.WriteByte('\n')
 	}
@@ -270,8 +272,8 @@ func (e *Explorer) runDryRun() {
 // is in applyCommit (called from the modal's Done handler).
 func (e *Explorer) commitStaged() {
 	switch {
-	case e.committer == nil:
-		e.diffStatus.SetText("[red]no committer configured (start with --write)[-]")
+	case !e.writeMode || e.committer == nil:
+		e.diffStatus.SetText("[red]read-only mode — start with --write to commit[-]")
 		return
 	case e.staged.Len() == 0:
 		e.diffStatus.SetText("[gray]nothing staged to commit[-]")
@@ -301,6 +303,13 @@ func (e *Explorer) applyCommit() {
 		defer cancel()
 		auditPath, err := e.committer.Commit(ctx, ops)
 		e.app.QueueUpdateDraw(func() {
+			// An audit problem is not a commit problem: the kernel has
+			// the changes, and offering them again would apply them twice.
+			var auditErr *nft.AuditError
+			if errors.As(err, &auditErr) {
+				slog.Error("commit applied but not recorded", "ops", len(ops), "err", err.Error())
+				err = nil
+			}
 			if err != nil {
 				slog.Error("commit failed", "ops", len(ops), "err", err.Error())
 				e.dryRun = dryRunFail
@@ -319,7 +328,10 @@ func (e *Explorer) applyCommit() {
 			e.closeDiff()
 			msg := fmt.Sprintf("[green]committed %d change(s)[-]", n)
 			if auditPath != "" {
-				msg += fmt.Sprintf("  audit: %s", auditPath)
+				msg += "  audit: " + esc(auditPath)
+			}
+			if auditErr != nil {
+				msg += "  [red]" + esc(auditErr.Error()) + "[-]"
 			}
 			e.setStatus(msg)
 		})

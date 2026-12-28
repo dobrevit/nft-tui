@@ -80,7 +80,7 @@ in `man nft-tui`.
 |-------|------------------------------------------------|
 | `Y`   | Apply / keep new ruleset                       |
 | `Esc` | Cancel / roll back to pre-restore state        |
-| —     | 60-second timeout auto-rolls-back              |
+| —     | 60-second timeout, or nft-tui exiting, auto-rolls-back |
 
 ## Command line (`:` prefix)
 
@@ -88,7 +88,7 @@ in `man nft-tui`.
 |---------------------|-----------------------------------------------------|
 | `:w <path>`         | Snapshot the live ruleset to `<path>`               |
 | `:write <path>`     | (long form)                                         |
-| `:r <path>`         | Restore from snapshot (60-second dead-man's switch) |
+| `:r <path>`         | Restore from snapshot (60-second dead-man's switch); needs `--write` |
 | `:read <path>`      | (long form)                                         |
 | `:restore <path>`   | (long form)                                         |
 | Anything else       | Treated as a global-search query                    |

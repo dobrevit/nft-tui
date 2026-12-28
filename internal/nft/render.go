@@ -16,10 +16,12 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"regexp"
 	"strings"
 
 	"github.com/google/nftables"
 	"github.com/google/nftables/expr"
+	"golang.org/x/sys/unix"
 
 	"github.com/dobrevit/nft-tui/internal/model"
 )
@@ -70,6 +72,14 @@ const (
 	kindIP6DAddr     = "ip6-daddr"
 	kindTransportSrc = "transport-sport"
 	kindTransportDst = "transport-dport"
+	kindMetaMark     = "meta-mark"
+	kindCTMark       = "ct-mark"
+)
+
+// Network-header layouts, named as nft's `meta nfproto` spells them.
+const (
+	famIPv4 = "ipv4"
+	famIPv6 = "ipv6"
 )
 
 // regInfo describes the meaning of a value currently held in a netlink
@@ -91,41 +101,73 @@ type regInfo struct {
 	prefixBits int
 }
 
-// RenderRule walks the expression list and produces an nft-text statement
-// plus decoded fields. It never returns an error: anything it cannot decode
-// is surfaced as a `<expr:...>` token in the rendered text.
-//
-// sets is the per-table set index; used to inline anonymous-set lookups
-// (`@__set0`) as `{ a, b, c }`. Pass a nil or empty map if no inlining is
-// desired.
 // ruleRenderer is the working state for one rule's translation. Each
 // expression type has its own handle* method; RenderRule is the
-// dispatch loop. Splitting per-expr keeps any one function small and
-// keeps the SonarLint cognitive-complexity score down.
+// dispatch loop.
+//
+// The contract that matters: the text we produce is fed back to
+// `replace rule` when the operator edits a rule, so it must either mean
+// exactly what the kernel rule means or be something nft refuses to
+// parse. A clause we can't express is therefore never dropped — it is
+// emitted as a `<...>` placeholder, which is both visible to the
+// operator and a syntax error to nft.
 type ruleRenderer struct {
 	out  RuleRendering
 	regs map[uint32]regInfo
-	// matches: "left op right" fragments from the match phase.
-	matches []string
-	// actions: counter/log/verdict/reject fragments.
-	actions []string
-	// transport tracks the L4 proto context (set by the meta-l4proto
-	// cmp; consumed by transport-{sport,dport} matches and lookups).
+	// parts holds the statement fragments in kernel order. Order is
+	// significant: `counter tcp dport 22` counts every packet, while
+	// `tcp dport 22 counter` counts only matching ones.
+	parts []string
+	// unread is the set of registers loaded but not yet consumed. A
+	// leftover means we failed to render part of a concatenation.
+	unread map[uint32]bool
+	// transport is the L4 proto established by a `meta l4proto` cmp.
 	transport string
-	// nfproto-guard elision state. nft hides the implicit `meta
-	// nfproto ipv4|ipv6` guard before an ip-family payload match in
-	// an inet table. We defer the emit and drop it if the next match
-	// is the matching ip family.
-	pendingNFProto    string
-	pendingNFProtoFam string
+	// family is "ipv4"/"ipv6" when the table family or an nfproto
+	// guard pins the network header layout, else "".
+	family string
+	// nfprotoAt / l4protoAt index the most recent implicit-looking
+	// guard in parts, or -1. nft generates these guards itself ahead
+	// of `ip saddr` / `tcp dport`, so we blank them when such a match
+	// follows directly, and leave them in place otherwise.
+	nfprotoAt int
+	l4protoAt int
 	// sets is the per-table set index for anonymous-set inlining.
 	sets map[string]*model.Set
 }
 
+// placeholderRE recognises the `<word…>` tokens used for anything we
+// can't render faithfully. The `<` / `<=` operators are always followed
+// by a space, `=` or digit, so they don't match.
+var placeholderRE = regexp.MustCompile(`<[a-z]`)
+
+// HasPlaceholder reports whether rendered nft text contains a clause
+// the renderer couldn't express.
+func HasPlaceholder(nft string) bool { return placeholderRE.MatchString(nft) }
+
+// RenderRule walks the expression list and produces an nft-text statement
+// plus decoded fields. It never returns an error: anything it cannot decode
+// is surfaced as a `<expr:...>` token in the rendered text, and
+// HasUnknownExpr is set.
+//
+// sets is the per-table set index; used to inline anonymous-set lookups
+// (`@__set0`) as `{ a, b, c }`. Pass a nil or empty map if no inlining is
+// desired.
 func RenderRule(r *nftables.Rule, sets map[string]*model.Set) RuleRendering {
 	rr := &ruleRenderer{
-		regs: map[uint32]regInfo{},
-		sets: sets,
+		regs:      map[uint32]regInfo{},
+		unread:    map[uint32]bool{},
+		nfprotoAt: -1,
+		l4protoAt: -1,
+		sets:      sets,
+	}
+	if r.Table != nil {
+		switch r.Table.Family {
+		case nftables.TableFamilyIPv4:
+			rr.family = famIPv4
+		case nftables.TableFamilyIPv6:
+			rr.family = famIPv6
+		}
 	}
 	for _, e := range r.Exprs {
 		rr.handleExpr(e)
@@ -133,109 +175,168 @@ func RenderRule(r *nftables.Rule, sets map[string]*model.Set) RuleRendering {
 	return rr.finalize()
 }
 
-// finalize flushes any deferred state (the nfproto guard) and joins
-// matches + actions into the final nft text.
+// finalize joins the fragments into the final nft text.
 func (r *ruleRenderer) finalize() RuleRendering {
-	if r.pendingNFProto != "" {
-		r.matches = append(r.matches, r.pendingNFProto)
+	if len(r.unread) > 0 {
+		r.parts = append(r.parts, "<expr:unrendered-load>")
 	}
-	parts := append([]string{}, r.matches...)
-	parts = append(parts, r.actions...)
-	r.out.NFT = strings.Join(parts, " ")
+	kept := r.parts[:0]
+	for _, p := range r.parts {
+		if p != "" {
+			kept = append(kept, p)
+		}
+	}
+	r.out.NFT = strings.Join(kept, " ")
+	if HasPlaceholder(r.out.NFT) {
+		r.out.HasUnknownExpr = true
+	}
 	return r.out
 }
 
-// emitMatch appends text to matches. If a pending nfproto guard is
-// queued, it is either elided (when text is a matching ip-family
-// match) or flushed first.
+// emitMatch appends a match fragment, blanking a directly preceding
+// nfproto guard that nft would regenerate for it.
 func (r *ruleRenderer) emitMatch(text string) {
-	if r.pendingNFProto != "" {
-		elide := (r.pendingNFProtoFam == "ipv4" && strings.HasPrefix(text, "ip ")) ||
-			(r.pendingNFProtoFam == "ipv6" && strings.HasPrefix(text, "ip6 "))
-		if !elide {
-			r.matches = append(r.matches, r.pendingNFProto)
+	if r.nfprotoAt >= 0 {
+		if (r.family == famIPv4 && strings.HasPrefix(text, "ip ")) ||
+			(r.family == famIPv6 && strings.HasPrefix(text, "ip6 ")) {
+			r.parts[r.nfprotoAt] = ""
 		}
-		r.pendingNFProto = ""
-		r.pendingNFProtoFam = ""
+		r.nfprotoAt = -1
 	}
-	r.matches = append(r.matches, text)
+	r.parts = append(r.parts, text)
+}
+
+// emitAction appends a statement. Statements can have side effects
+// (counters, limits, logs), so guards before them must stay put.
+func (r *ruleRenderer) emitAction(text string) {
+	r.nfprotoAt = -1
+	r.l4protoAt = -1
+	r.parts = append(r.parts, text)
+}
+
+// load records what a register now holds.
+func (r *ruleRenderer) load(reg uint32, info regInfo) {
+	if r.unread[reg] {
+		// Overwritten before anything read it.
+		r.emitAction("<expr:unrendered-load>")
+	}
+	r.regs[reg] = info
+	r.unread[reg] = true
+}
+
+// read returns a register's contents and marks it consumed.
+func (r *ruleRenderer) read(reg uint32) (regInfo, bool) {
+	info, ok := r.regs[reg]
+	delete(r.unread, reg)
+	return info, ok
 }
 
 // handleExpr dispatches one expression to its specific handler.
 func (r *ruleRenderer) handleExpr(e expr.Any) {
 	switch x := e.(type) {
 	case *expr.Meta:
-		r.regs[x.Register] = metaKeyInfo(x.Key)
+		if x.SourceRegister {
+			r.handleMarkSet("meta", x.Register, x.Key == expr.MetaKeyMARK)
+			return
+		}
+		r.load(x.Register, metaKeyInfo(x.Key))
 	case *expr.Payload:
-		r.regs[x.DestRegister] = payloadInfo(x.Base, x.Offset, x.Len)
+		if x.OperationType == expr.PayloadWrite {
+			r.read(x.SourceRegister)
+			r.emitAction("<expr:payload-set>")
+			return
+		}
+		r.load(x.DestRegister, payloadInfo(r.family, x.Base, x.Offset, x.Len))
 	case *expr.Ct:
-		r.regs[x.Register] = ctKeyInfo(x.Key)
+		if x.SourceRegister {
+			r.handleMarkSet("ct", x.Register, x.Key == expr.CtKeyMARK)
+			return
+		}
+		info := ctKeyInfo(x.Key)
+		if x.OptDirection {
+			info = regInfo{kind: "ct-direction", label: fmt.Sprintf("ct <direction=%d key=%d>", x.Direction, x.Key)}
+		}
+		r.load(x.Register, info)
 	case *expr.Bitwise:
 		r.handleBitwise(x)
 	case *expr.Cmp:
 		r.handleCmp(x)
+	case *expr.Range:
+		r.handleRange(x)
 	case *expr.Lookup:
 		r.handleLookup(x)
 	case *expr.Counter:
 		r.handleCounter(x)
 	case *expr.Log:
-		r.actions = append(r.actions, renderLog(x))
+		r.emitAction(renderLog(x))
 	case *expr.Verdict:
 		v := renderVerdict(x)
 		r.out.Verdict = v
-		r.actions = append(r.actions, v)
+		r.emitAction(v)
 	case *expr.Immediate:
-		// Immediate sets a register or carries a verdict; verdicts are
-		// handled separately. We surface unknown immediates so the
-		// operator can drop to raw mode.
-		r.actions = append(r.actions, "<expr:immediate>")
-		r.out.HasUnknownExpr = true
+		// Immediate loads a constant for a later statement (NAT
+		// address, mark value). We don't decode those yet.
+		r.emitAction("<expr:immediate>")
 	case *expr.Reject:
-		r.actions = append(r.actions, renderReject(x))
+		r.emitAction(renderReject(x, r.family))
 	case *expr.Limit:
-		r.actions = append(r.actions, renderLimit(x))
+		r.emitAction(renderLimit(x))
 	case *expr.Quota:
-		r.actions = append(r.actions, fmt.Sprintf("quota %d bytes used %d", x.Bytes, x.Consumed))
+		r.emitAction(renderQuota(x))
 	case *expr.NAT:
-		r.actions = append(r.actions, renderNAT(x))
+		r.emitAction(renderNAT(x))
 	case *expr.Masq:
-		r.actions = append(r.actions, "masquerade")
+		r.emitAction(renderMasq(x))
 	case *expr.Redir:
-		r.actions = append(r.actions, "redirect")
+		if x.RegisterProtoMin != 0 || x.RegisterProtoMax != 0 || x.Flags != 0 {
+			r.emitAction("redirect <expr:redirect-args>")
+			return
+		}
+		r.emitAction("redirect")
 	case *expr.Match:
-		r.emitMatch(fmt.Sprintf("<xt-match:%s>", x.Name))
-		r.out.HasUnknownExpr = true
+		r.emitMatch(fmt.Sprintf("<xt-match:%s>", filterIdent(x.Name)))
 	case *expr.Target:
-		r.actions = append(r.actions, fmt.Sprintf("<xt-target:%s>", x.Name))
-		r.out.HasUnknownExpr = true
+		r.emitAction(fmt.Sprintf("<xt-target:%s>", filterIdent(x.Name)))
 	default:
-		r.actions = append(r.actions, fmt.Sprintf("<expr:%T>", e))
-		r.out.HasUnknownExpr = true
+		r.emitAction(fmt.Sprintf("<expr:%s>",
+			strings.ToLower(strings.TrimPrefix(fmt.Sprintf("%T", e), "*expr."))))
 	}
+}
+
+// handleMarkSet renders `meta mark set ct mark` and its mirror image,
+// the only register-to-register statements we can express.
+func (r *ruleRenderer) handleMarkSet(verb string, reg uint32, isMark bool) {
+	src, ok := r.read(reg)
+	if ok && isMark && src.mask == nil &&
+		(src.kind == kindMetaMark || src.kind == kindCTMark) {
+		r.emitAction(fmt.Sprintf("%s mark set %s", verb, src.label))
+		return
+	}
+	r.emitAction(fmt.Sprintf("<expr:%s-set>", verb))
 }
 
 // handleBitwise records a mask applied to a previously-loaded register,
 // used by Cmp to render `ip saddr 10.0.0.0/24` and `ct state {…}`.
 func (r *ruleRenderer) handleBitwise(x *expr.Bitwise) {
-	if src, ok := r.regs[x.SourceRegister]; ok {
-		src.mask = append([]byte(nil), x.Mask...)
-		r.regs[x.DestRegister] = src
+	src, ok := r.read(x.SourceRegister)
+	if !ok || src.mask != nil || !allZero(x.Xor) {
+		r.load(x.DestRegister, regInfo{kind: "bitwise", label: "<expr:bitwise>"})
 		return
 	}
-	r.regs[x.DestRegister] = regInfo{kind: "bitwise", label: "<expr:bitwise>"}
-	r.out.HasUnknownExpr = true
+	src.mask = append([]byte{}, x.Mask...)
+	r.load(x.DestRegister, src)
 }
 
 // handleCmp emits a match line (or, for special patterns, mutates
 // renderer state without emitting).
 func (r *ruleRenderer) handleCmp(x *expr.Cmp) {
-	info, ok := r.regs[x.Register]
+	info, ok := r.read(x.Register)
 	if !ok {
 		r.emitMatch(fmt.Sprintf("<expr:cmp reg=%d>", x.Register))
-		r.out.HasUnknownExpr = true
 		return
 	}
-	if r.cmpCTStateMask(info, x) {
+	if info.kind == kindCTState {
+		r.cmpCTState(info, x)
 		return
 	}
 	if r.cmpL4Proto(info, x) {
@@ -247,82 +348,157 @@ func (r *ruleRenderer) handleCmp(x *expr.Cmp) {
 	r.cmpGeneric(info, x)
 }
 
-// cmpCTStateMask handles the `ct state <names>` encoding: ct-state
-// load → bitwise(mask) → cmp(neq, 0). Returns true if it matched.
-func (r *ruleRenderer) cmpCTStateMask(info regInfo, x *expr.Cmp) bool {
-	if info.kind != kindCTState || info.mask == nil ||
-		x.Op != expr.CmpOpNeq || !allZero(x.Data) {
-		return false
+// cmpCTState handles conntrack state, which nft encodes either as
+// load → mask → cmp against zero, or as a direct compare.
+func (r *ruleRenderer) cmpCTState(info regInfo, x *expr.Cmp) {
+	text := "<expr:ct-state>"
+	switch {
+	case info.mask == nil && len(x.Data) == 4 && (x.Op == expr.CmpOpEq || x.Op == expr.CmpOpNeq):
+		text = formatCTState(binary.NativeEndian.Uint32(x.Data))
+		if x.Op == expr.CmpOpNeq {
+			text = "!= " + text
+		}
+	case len(info.mask) == 4 && allZero(x.Data) && x.Op == expr.CmpOpNeq:
+		text = formatCTState(binary.NativeEndian.Uint32(info.mask))
+	case len(info.mask) == 4 && allZero(x.Data) && x.Op == expr.CmpOpEq:
+		// `ct state ! a,b` — true when none of the bits are set.
+		text = "! " + strings.Trim(formatCTState(binary.NativeEndian.Uint32(info.mask)), "{ }")
 	}
-	names := formatCTState(binary.LittleEndian.Uint32(info.mask))
-	r.out.CTState = names
-	r.emitMatch("ct state " + names)
-	return true
+	r.out.CTState = text
+	r.emitMatch("ct state " + text)
 }
 
-// cmpL4Proto absorbs a `meta l4proto = N` cmp into the transport
-// context. nft elides this match entirely in its textual output.
+// cmpL4Proto turns `meta l4proto = N` into the transport context. The
+// match is emitted, and only blanked again if a port match for the same
+// protocol follows directly (nft then regenerates it). Dropping it
+// unconditionally would turn `meta l4proto tcp accept` into `accept`.
 func (r *ruleRenderer) cmpL4Proto(info regInfo, x *expr.Cmp) bool {
-	if info.kind != kindMetaL4Proto || x.Op != expr.CmpOpEq || len(x.Data) != 1 {
+	if info.kind != kindMetaL4Proto || info.mask != nil || x.Op != expr.CmpOpEq || len(x.Data) != 1 {
 		return false
 	}
 	r.transport = l4protoName(x.Data[0])
+	r.emitMatch("meta l4proto " + r.transport)
+	r.l4protoAt = len(r.parts) - 1
 	return true
 }
 
-// cmpNFProto absorbs a `meta nfproto = ipv4|ipv6` cmp into the
-// pending-guard state. emitMatch decides later whether to drop it.
+// cmpNFProto emits `meta nfproto = ipv4|ipv6`; emitMatch blanks it again
+// when the next match is of that ip family.
 func (r *ruleRenderer) cmpNFProto(info regInfo, x *expr.Cmp) bool {
-	if info.kind != kindMetaNFProto || x.Op != expr.CmpOpEq || len(x.Data) != 1 {
+	if info.kind != kindMetaNFProto || info.mask != nil || x.Op != expr.CmpOpEq || len(x.Data) != 1 {
 		return false
 	}
-	r.pendingNFProtoFam = nfprotoName(x.Data[0])
-	r.pendingNFProto = "meta nfproto " + r.pendingNFProtoFam
+	r.family = nfprotoName(x.Data[0])
+	r.emitMatch("meta nfproto " + r.family)
+	r.nfprotoAt = len(r.parts) - 1
 	return true
 }
 
 // cmpGeneric is the fallback for "real" Cmp matches. Emits "lhs op rhs"
 // and captures decoded fields into the columnar-view fields of out.
 func (r *ruleRenderer) cmpGeneric(info regInfo, x *expr.Cmp) {
-	lhs := info.label
-	rhs := formatCmpData(info, x.Data)
+	lhs := r.matchLabel(info)
 	op := cmpOp(x.Op)
+	rhs, masked := formatCmpData(info, x.Op, x.Data)
+	if masked != "" {
+		lhs += " & " + masked
+		if op == "" {
+			op = "=="
+		}
+	}
+	if op != "" {
+		rhs = op + " " + rhs
+	}
+	r.capture(info.kind, rhs)
+	r.emitMatch(lhs + " " + rhs)
+}
 
-	switch info.kind {
-	case kindIPSAddr, kindIP6SAddr, kindIPDAddr, kindIP6DAddr:
-		captureAddr(&r.out, info.kind, rhs)
+// handleRange renders `lhs lo-hi` / `lhs != lo-hi`.
+func (r *ruleRenderer) handleRange(x *expr.Range) {
+	info, ok := r.read(x.Register)
+	if !ok || info.mask != nil || (x.Op != expr.CmpOpEq && x.Op != expr.CmpOpNeq) {
+		r.emitMatch("<expr:range>")
+		return
+	}
+	lo, okLo := formatScalar(info, x.FromData)
+	hi, okHi := formatScalar(info, x.ToData)
+	if !okLo || !okHi {
+		r.emitMatch("<expr:range>")
+		return
+	}
+	rhs := lo + "-" + hi
+	if x.Op == expr.CmpOpNeq {
+		rhs = "!= " + rhs
+	}
+	lhs := r.matchLabel(info)
+	r.capture(info.kind, rhs)
+	r.emitMatch(lhs + " " + rhs)
+}
+
+// matchLabel renders the left side of a match. For port loads it applies
+// the transport context and drops the now-redundant l4proto guard.
+func (r *ruleRenderer) matchLabel(info regInfo) string {
+	if info.kind != kindTransportSrc && info.kind != kindTransportDst {
+		return info.label
+	}
+	if !hasPorts(r.transport) {
+		return transportLabel(info.kind, "")
+	}
+	if r.l4protoAt >= 0 {
+		r.parts[r.l4protoAt] = ""
+		r.l4protoAt = -1
+	}
+	r.out.Proto = r.transport
+	return transportLabel(info.kind, r.transport)
+}
+
+// capture stores a rendered right-hand side for the columnar view. The
+// operator is part of the text: showing `!= 10.0.0.0/8` as `10.0.0.0/8`
+// would state the opposite of what the rule does.
+func (r *ruleRenderer) capture(kind, rhs string) {
+	var field *string
+	switch kind {
+	case kindIPSAddr, kindIP6SAddr:
+		field = &r.out.SAddr
+	case kindIPDAddr, kindIP6DAddr:
+		field = &r.out.DAddr
 	case kindMetaIIFName:
-		r.out.IIfName = strings.Trim(rhs, `"`)
+		field = &r.out.IIfName
+		rhs = strings.ReplaceAll(rhs, `"`, "")
 	case kindMetaOIFName:
-		r.out.OIfName = strings.Trim(rhs, `"`)
-	case kindCTState:
-		r.out.CTState = rhs
+		field = &r.out.OIfName
+		rhs = strings.ReplaceAll(rhs, `"`, "")
+	case kindTransportSrc:
+		field = &r.out.SPort
+	case kindTransportDst:
+		field = &r.out.DPort
+	default:
+		return
 	}
-
-	if info.kind == kindTransportSrc || info.kind == kindTransportDst {
-		lhs = transportLabel(info.kind, r.transport)
-		if info.kind == kindTransportSrc {
-			r.out.SPort = rhs
-		} else {
-			r.out.DPort = rhs
-		}
-		if r.transport != "" {
-			r.out.Proto = r.transport
-		}
+	if *field != "" {
+		rhs = *field + " " + rhs // e.g. ">= 1024" then "<= 2048"
 	}
-
-	if op == "" {
-		r.emitMatch(fmt.Sprintf("%s %s", lhs, rhs))
-	} else {
-		r.emitMatch(fmt.Sprintf("%s %s %s", lhs, op, rhs))
-	}
+	*field = rhs
 }
 
 // handleLookup renders a set / map lookup, inlining anonymous sets
 // from the per-table set index when available.
 func (r *ruleRenderer) handleLookup(x *expr.Lookup) {
-	label := r.lookupLabel(x.SourceRegister)
+	info, ok := r.read(x.SourceRegister)
+	label := "<reg>"
+	if ok {
+		label = r.matchLabel(info)
+		if info.mask != nil {
+			label += " & <expr:mask>"
+		}
+	}
 	op, setRef := r.lookupRefAndOp(x)
+	if len(r.unread) > 0 {
+		// A concatenated key (`ip saddr . tcp dport @set`): only the
+		// first component is in SourceRegister.
+		label += " . <expr:concat>"
+		clear(r.unread)
+	}
 	switch {
 	case x.Invert:
 		r.emitMatch(fmt.Sprintf("%s != %s", label, setRef))
@@ -332,49 +508,41 @@ func (r *ruleRenderer) handleLookup(x *expr.Lookup) {
 			// The map's value supplies the rule's verdict; surface
 			// that in the decoded Verdict field for the columnar
 			// view, lacking a more specific signal.
-			r.out.Verdict = "vmap " + sanitiseToken(x.SetName)
+			r.out.Verdict = "vmap " + safeIdent(x.SetName)
+		} else {
+			// The looked-up value feeds a later statement that we
+			// render without it.
+			r.out.HasUnknownExpr = true
 		}
 	default:
 		r.emitMatch(fmt.Sprintf("%s %s", label, setRef))
 	}
 }
 
-// lookupLabel renders the LHS of a lookup, applying transport-protocol
-// context to transport-port loads.
-func (r *ruleRenderer) lookupLabel(srcReg uint32) string {
-	info, ok := r.regs[srcReg]
-	if !ok {
-		return "<reg>"
-	}
-	if info.kind == kindTransportSrc || info.kind == kindTransportDst {
-		if r.transport != "" {
-			r.out.Proto = r.transport
-		}
-		return transportLabel(info.kind, r.transport)
-	}
-	return info.label
-}
-
 // lookupRefAndOp returns the verb (`vmap` / `map` / `""`) and the
 // set/map reference (either `@name` or an inlined `{ … }` literal).
 func (r *ruleRenderer) lookupRefAndOp(x *expr.Lookup) (op, setRef string) {
-	setRef = "@" + sanitiseToken(x.SetName)
+	setRef = "@" + safeIdent(x.SetName)
 	s, found := r.sets[x.SetName]
-	if !found {
-		return "", setRef
-	}
-	switch {
-	case s.IsMap && s.ValueIsVerdict:
-		op = "vmap"
-	case s.IsMap:
+	if found && s.IsMap {
 		op = "map"
-	}
-	if isAnonymousSet(x.SetName) {
-		if elems := renderSetElements(s); len(elems) > 0 {
-			setRef = "{ " + strings.Join(elems, ", ") + " }"
+		if s.ValueIsVerdict {
+			op = "vmap"
 		}
 	}
-	return op, setRef
+	if !isAnonymousSet(x.SetName) {
+		if !found {
+			r.out.HasUnknownExpr = true
+		}
+		return op, setRef
+	}
+	if found {
+		if elems := renderSetElements(s); len(elems) > 0 {
+			return op, "{ " + strings.Join(elems, ", ") + " }"
+		}
+	}
+	// `@__set0` isn't something an operator can refer to.
+	return op, "<" + strings.TrimPrefix(setRef, "@__") + ">"
 }
 
 // handleCounter records counter values and emits the canonical
@@ -383,18 +551,7 @@ func (r *ruleRenderer) handleCounter(x *expr.Counter) {
 	r.out.HasCounter = true
 	r.out.CounterPackets = x.Packets
 	r.out.CounterBytes = x.Bytes
-	r.actions = append(r.actions,
-		fmt.Sprintf("counter packets %d bytes %d", x.Packets, x.Bytes))
-}
-
-// captureAddr stashes the rendered address into the appropriate decoded field.
-func captureAddr(out *RuleRendering, kind, rhs string) {
-	switch kind {
-	case kindIPSAddr, kindIP6SAddr:
-		out.SAddr = rhs
-	case kindIPDAddr, kindIP6DAddr:
-		out.DAddr = rhs
-	}
+	r.emitAction(fmt.Sprintf("counter packets %d bytes %d", x.Packets, x.Bytes))
 }
 
 // --- Meta -------------------------------------------------------------------
@@ -410,7 +567,7 @@ func metaKeyInfo(k expr.MetaKey) regInfo {
 	case expr.MetaKeyOIF:
 		return regInfo{kind: "meta-oif", label: "oif"}
 	case expr.MetaKeyMARK:
-		return regInfo{kind: "meta-mark", label: "meta mark"}
+		return regInfo{kind: kindMetaMark, label: "meta mark"}
 	case expr.MetaKeyL4PROTO:
 		return regInfo{kind: kindMetaL4Proto, label: "meta l4proto"}
 	case expr.MetaKeyNFPROTO:
@@ -429,33 +586,44 @@ func metaKeyInfo(k expr.MetaKey) regInfo {
 
 // --- Payload ----------------------------------------------------------------
 
-func payloadInfo(base expr.PayloadBase, offset, length uint32) regInfo {
+// payloadInfo identifies a packet-header load. family is "ipv4",
+// "ipv6", or "" when unknown; without it the same offset can mean
+// different fields (byte 8 is the IPv4 TTL but the start of the IPv6
+// source address), so ambiguous loads stay in raw form.
+func payloadInfo(family string, base expr.PayloadBase, offset, length uint32) regInfo {
+	// nft's raw payload syntax counts bits; netlink counts bytes.
+	raw := func(hdr string) string {
+		return fmt.Sprintf("@%s,%d,%d", hdr, offset*8, length*8)
+	}
 	switch base {
 	case expr.PayloadBaseNetworkHeader:
-		// We can't tell from the offset alone whether the L3 header is IPv4
-		// or IPv6; the family of the table constrains it, but we don't have
-		// that here. Best-effort by (offset, length) pairs.
-		//
 		// IPv4 prefix-match optimisation: nft emits `ip saddr 10.0.0.0/24`
 		// as a 3-byte payload load + 3-byte cmp (and similar for shorter
 		// prefixes), saving one byte over the masked /24 form. We treat any
 		// load at offset 12/16 of length 1..4 as an IPv4 saddr/daddr with
 		// an implicit prefix of (length*8) bits.
-		switch {
-		case offset == 12 && length >= 1 && length <= 4:
-			return regInfo{kind: kindIPSAddr, label: "ip saddr", prefixBits: int(length) * 8}
-		case offset == 16 && length >= 1 && length <= 4:
-			return regInfo{kind: kindIPDAddr, label: "ip daddr", prefixBits: int(length) * 8}
-		case offset == 8 && length >= 1 && length <= 16:
-			return regInfo{kind: kindIP6SAddr, label: "ip6 saddr", prefixBits: int(length) * 8}
-		case offset == 24 && length >= 1 && length <= 16:
-			return regInfo{kind: kindIP6DAddr, label: "ip6 daddr", prefixBits: int(length) * 8}
-		case offset == 9 && length == 1:
-			return regInfo{kind: "ip-protocol", label: "ip protocol"}
-		case offset == 6 && length == 1:
-			return regInfo{kind: "ip6-nexthdr", label: "ip6 nexthdr"}
+		if family != famIPv6 {
+			switch {
+			case offset == 12 && length >= 1 && length <= 4:
+				return regInfo{kind: kindIPSAddr, label: "ip saddr", prefixBits: int(length) * 8}
+			case offset == 16 && length >= 1 && length <= 4:
+				return regInfo{kind: kindIPDAddr, label: "ip daddr", prefixBits: int(length) * 8}
+			case offset == 9 && length == 1:
+				return regInfo{kind: "ip-protocol", label: "ip protocol"}
+			}
 		}
-		return regInfo{kind: "payload-network", label: fmt.Sprintf("@nh,%d,%d", offset, length)}
+		if family != famIPv4 {
+			known := family == famIPv6
+			switch {
+			case offset == 8 && length <= 16 && (length > 4 || known && length >= 1):
+				return regInfo{kind: kindIP6SAddr, label: "ip6 saddr", prefixBits: int(length) * 8}
+			case offset == 24 && length <= 16 && (length > 4 || known && length >= 1):
+				return regInfo{kind: kindIP6DAddr, label: "ip6 daddr", prefixBits: int(length) * 8}
+			case offset == 6 && length == 1 && known:
+				return regInfo{kind: "ip6-nexthdr", label: "ip6 nexthdr"}
+			}
+		}
+		return regInfo{kind: "payload-network", label: raw("nh")}
 
 	case expr.PayloadBaseTransportHeader:
 		switch {
@@ -464,12 +632,12 @@ func payloadInfo(base expr.PayloadBase, offset, length uint32) regInfo {
 		case offset == 2 && length == 2:
 			return regInfo{kind: kindTransportDst, label: kindTransportDst}
 		}
-		return regInfo{kind: "payload-transport", label: fmt.Sprintf("@th,%d,%d", offset, length)}
+		return regInfo{kind: "payload-transport", label: raw("th")}
 
 	case expr.PayloadBaseLLHeader:
-		return regInfo{kind: "payload-link", label: fmt.Sprintf("@ll,%d,%d", offset, length)}
+		return regInfo{kind: "payload-link", label: raw("ll")}
 	}
-	return regInfo{kind: "payload-unknown", label: fmt.Sprintf("@?,%d,%d", offset, length)}
+	return regInfo{kind: "payload-unknown", label: fmt.Sprintf("<payload:base=%d,%d,%d>", base, offset, length)}
 }
 
 // --- Ct ---------------------------------------------------------------------
@@ -479,7 +647,7 @@ func ctKeyInfo(k expr.CtKey) regInfo {
 	case expr.CtKeySTATE:
 		return regInfo{kind: kindCTState, label: "ct state"}
 	case expr.CtKeyMARK:
-		return regInfo{kind: "ct-mark", label: "ct mark"}
+		return regInfo{kind: kindCTMark, label: "ct mark"}
 	case expr.CtKeySTATUS:
 		return regInfo{kind: "ct-status", label: "ct status"}
 	case expr.CtKeyPROTOCOL:
@@ -508,35 +676,148 @@ func cmpOp(op expr.CmpOp) string {
 	return fmt.Sprintf("<cmpop:%d>", op)
 }
 
-func formatCmpData(info regInfo, data []byte) string {
+// formatCmpData renders the right-hand side of a comparison. masked is
+// non-empty when the match needs an explicit `lhs & masked` to be
+// expressed. Data we can't express exactly yields a placeholder.
+func formatCmpData(info regInfo, op expr.CmpOp, data []byte) (value, masked string) {
+	const inexact = "<expr:inexact-value>"
 	switch info.kind {
-	case kindIPSAddr, kindIPDAddr:
-		return formatIPv4Prefix(data, info.mask, info.prefixBits)
-	case kindIP6SAddr, kindIP6DAddr:
-		return formatIPv6Prefix(data, info.mask, info.prefixBits)
+	case kindIPSAddr, kindIPDAddr, kindIP6SAddr, kindIP6DAddr:
+		width := 4
+		if info.kind == kindIP6SAddr || info.kind == kindIP6DAddr {
+			width = 16
+		}
+		ordered := op != expr.CmpOpEq && op != expr.CmpOpNeq
+		if len(data) == 0 || len(data) != info.prefixBits/8 {
+			return inexact, ""
+		}
+		if info.mask != nil {
+			// Only a contiguous mask that leaves no stray data bits
+			// can be written as address/len.
+			ones, bits := net.IPMask(info.mask).Size()
+			if len(info.mask) != len(data) || bits == 0 || ones == 0 || !maskCovers(info.mask, data) {
+				return inexact, ""
+			}
+			if ordered {
+				return inexact, ""
+			}
+			full := make([]byte, width)
+			copy(full, data)
+			addr, _ := netip.AddrFromSlice(full)
+			if ones == width*8 {
+				return addr.String(), ""
+			}
+			return fmt.Sprintf("%s/%d", addr, ones), ""
+		}
+		if len(data) < width && ordered {
+			return inexact, ""
+		}
+		if width == 4 {
+			return formatIPv4Prefix(data, nil, info.prefixBits), ""
+		}
+		return formatIPv6Prefix(data, nil, info.prefixBits), ""
+
+	case kindMetaIIFName, kindMetaOIFName:
+		if info.mask != nil || (op != expr.CmpOpEq && op != expr.CmpOpNeq) {
+			return inexact, ""
+		}
+		return formatIfname(data), ""
+	}
+
+	v, ok := formatScalar(info, data)
+	if info.mask == nil {
+		if !ok {
+			return inexact, ""
+		}
+		return v, ""
+	}
+	if len(info.mask) != len(data) || len(data) == 0 {
+		return inexact, ""
+	}
+	if hostEndian(info.kind) {
+		if len(data) != 4 {
+			return inexact, ""
+		}
+		return fmt.Sprintf("0x%08x", binary.NativeEndian.Uint32(data)),
+			fmt.Sprintf("0x%08x", binary.NativeEndian.Uint32(info.mask))
+	}
+	if !ok {
+		return inexact, "" // e.g. ct status: byte order unknown to us
+	}
+	return formatBytesHex(data), formatBytesHex(info.mask)
+}
+
+// formatScalar renders one unmasked value of info's type. ok is false
+// when we don't know how nft would spell it.
+func formatScalar(info regInfo, data []byte) (text string, ok bool) {
+	switch info.kind {
+	case kindIPSAddr, kindIPDAddr, kindIP6SAddr, kindIP6DAddr:
+		addr, valid := netip.AddrFromSlice(data)
+		return addr.String(), valid && len(data)*8 == info.prefixBits
 	case kindTransportSrc, kindTransportDst:
 		if len(data) == 2 {
-			return fmt.Sprintf("%d", binary.BigEndian.Uint16(data))
+			return fmt.Sprintf("%d", binary.BigEndian.Uint16(data)), true
 		}
-	case kindMetaIIFName, kindMetaOIFName:
-		// NUL-padded IFNAMSIZ buffer. sanitiseToken also strips any
-		// embedded control characters so we never produce a quoted
-		// string with a NUL or newline inside.
-		return `"` + sanitiseToken(strings.TrimRight(string(data), "\x00")) + `"`
-	case kindMetaL4Proto, "ip-protocol", "ip6-nexthdr":
+		return "", false
+	case kindMetaL4Proto, "ip-protocol", "ip6-nexthdr", "ct-protocol":
 		if len(data) == 1 {
-			return l4protoName(data[0])
+			return l4protoName(data[0]), true
 		}
+		return "", false
 	case kindMetaNFProto:
 		if len(data) == 1 {
-			return nfprotoName(data[0])
+			return nfprotoName(data[0]), true
 		}
-	case kindCTState:
+		return "", false
+	case kindMetaMark, kindCTMark:
 		if len(data) == 4 {
-			return formatCTState(binary.LittleEndian.Uint32(data))
+			return fmt.Sprintf("0x%08x", binary.NativeEndian.Uint32(data)), true
+		}
+		return "", false
+	case "meta-skuid", "meta-skgid", "meta-iif", "meta-oif":
+		if len(data) == 4 {
+			return fmt.Sprintf("%d", binary.NativeEndian.Uint32(data)), true
+		}
+		return "", false
+	case "meta-protocol", "payload-network", "payload-transport", "payload-link":
+		return formatBytesHex(data), len(data) > 0
+	}
+	return "", false
+}
+
+// hostEndian reports whether the kernel keeps this register value in
+// host byte order rather than network order.
+func hostEndian(kind string) bool {
+	switch kind {
+	case kindMetaMark, kindCTMark, "meta-skuid", "meta-skgid", "meta-iif", "meta-oif":
+		return true
+	}
+	return false
+}
+
+// maskCovers reports whether data has no bits outside mask.
+func maskCovers(mask, data []byte) bool {
+	for i := range data {
+		if data[i]&^mask[i] != 0 {
+			return false
 		}
 	}
-	return formatBytesHex(data)
+	return true
+}
+
+// formatIfname renders an interface-name comparison. The kernel form of
+// an exact match is the NUL-padded name; a wildcard (`"eth*"`) compares
+// only the leading bytes, so it arrives without any NUL.
+func formatIfname(data []byte) string {
+	name, _, exact := strings.Cut(string(data), "\x00")
+	clean := sanitiseToken(name)
+	if clean != name || strings.Contains(name, "*") {
+		return "<ifname:" + filterIdent(name) + ">"
+	}
+	if !exact {
+		clean += "*"
+	}
+	return `"` + clean + `"`
 }
 
 // nfprotoName renders an NFPROTO_* family number to its nft name. Used
@@ -602,9 +883,40 @@ func formatIPv6Prefix(data, mask []byte, prefixBits int) string {
 func transportLabel(kind, proto string) string {
 	field := strings.TrimPrefix(kind, "transport-")
 	if proto == "" {
-		return "transport " + field
+		return "th " + field
 	}
 	return proto + " " + field
+}
+
+// hasPorts reports whether nft accepts `<proto> sport/dport`.
+func hasPorts(proto string) bool {
+	switch proto {
+	case "tcp", "udp", "udplite", "sctp":
+		return true
+	}
+	return false
+}
+
+// safeIdent returns a kernel-supplied object name if it can be written
+// into an nft script as-is, else a placeholder. Without this a chain
+// named `x; flush ruleset` would inject a statement into the script we
+// run as root.
+func safeIdent(name string) string {
+	if model.ValidIdent(name) {
+		return name
+	}
+	return "<unsafe-name:" + filterIdent(name) + ">"
+}
+
+// filterIdent replaces everything but [A-Za-z0-9_-] with `?`, making a
+// name safe to show inside a placeholder.
+func filterIdent(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
+			return r
+		}
+		return '?'
+	}, s)
 }
 
 // allZero reports whether every byte in data is zero. Used to recognise the
@@ -700,13 +1012,15 @@ func formatCTState(mask uint32) string {
 		{0x40, "untracked"},
 	}
 	var names []string
+	rest := mask
 	for _, b := range bits {
 		if mask&b.v != 0 {
 			names = append(names, b.n)
+			rest &^= b.v
 		}
 	}
-	if len(names) == 0 {
-		return fmt.Sprintf("0x%x", mask)
+	if len(names) == 0 || rest != 0 {
+		return fmt.Sprintf("<ct-state:0x%x>", mask)
 	}
 	if len(names) == 1 {
 		return names[0]
@@ -725,61 +1039,172 @@ func renderVerdict(v *expr.Verdict) string {
 	case expr.VerdictReturn:
 		return "return"
 	case expr.VerdictJump:
-		return "jump " + sanitiseToken(v.Chain)
+		return "jump " + safeIdent(v.Chain)
 	case expr.VerdictGoto:
-		return "goto " + sanitiseToken(v.Chain)
+		return "goto " + safeIdent(v.Chain)
 	case expr.VerdictContinue:
 		return "continue"
 	case expr.VerdictQueue:
 		return "queue"
-	case expr.VerdictStop:
-		return "stop"
 	}
 	return fmt.Sprintf("<verdict:%d>", v.Kind)
 }
 
 func renderLog(l *expr.Log) string {
+	const knownKeys = 1<<unix.NFTA_LOG_GROUP | 1<<unix.NFTA_LOG_PREFIX |
+		1<<unix.NFTA_LOG_SNAPLEN | 1<<unix.NFTA_LOG_QTHRESHOLD |
+		1<<unix.NFTA_LOG_LEVEL | 1<<unix.NFTA_LOG_FLAGS
+	has := func(attr uint32) bool { return l.Key&(1<<attr) != 0 }
+
 	var b strings.Builder
 	b.WriteString("log")
 	if len(l.Data) > 0 {
-		// Sanitise — l.Data is raw kernel bytes; embedding NUL or
-		// quote characters into the rendered nft text would break
-		// `nft -f` if the operator pastes it back.
-		prefix := sanitiseToken(string(l.Data))
+		// l.Data is raw kernel bytes; a quote or newline here would
+		// end the string early if the text is fed back to nft.
+		raw := string(l.Data)
+		prefix := sanitiseToken(raw)
 		fmt.Fprintf(&b, ` prefix "%s"`, prefix)
+		if prefix != raw {
+			b.WriteString(" <expr:log-prefix-altered>")
+		}
+	}
+	if has(unix.NFTA_LOG_GROUP) {
+		fmt.Fprintf(&b, " group %d", l.Group)
+	}
+	if has(unix.NFTA_LOG_SNAPLEN) {
+		fmt.Fprintf(&b, " snaplen %d", l.Snaplen)
+	}
+	if has(unix.NFTA_LOG_QTHRESHOLD) {
+		fmt.Fprintf(&b, " queue-threshold %d", l.QThreshold)
+	}
+	// nft always sends a level for syslog-style logging; `warn` is the
+	// default it leaves out of its own listing.
+	if has(unix.NFTA_LOG_LEVEL) && l.Level != expr.LogLevelWarning {
+		levels := []string{"emerg", "alert", "crit", "err", "warn", "notice", "info", "debug", "audit"}
+		if int(l.Level) < len(levels) {
+			b.WriteString(" level " + levels[l.Level])
+		} else {
+			b.WriteString(" <expr:log-level>")
+		}
+	}
+	if has(unix.NFTA_LOG_FLAGS) && l.Flags != 0 {
+		b.WriteString(renderLogFlags(l.Flags))
+	}
+	if l.Key&^knownKeys != 0 {
+		b.WriteString(" <expr:log-args>")
 	}
 	return b.String()
 }
 
-func renderReject(r *expr.Reject) string {
+func renderLogFlags(f expr.LogFlags) string {
+	if f == expr.LogFlagsMask {
+		return " flags all"
+	}
+	var out string
+	for _, fl := range []struct {
+		bit  expr.LogFlags
+		text string
+	}{
+		{expr.LogFlagsTCPSeq, "tcp sequence"},
+		{expr.LogFlagsTCPOpt, "tcp options"},
+		{expr.LogFlagsIPOpt, "ip options"},
+		{expr.LogFlagsUID, "skuid"},
+		{expr.LogFlagsMACDecode, "ether"},
+	} {
+		if f&fl.bit != 0 {
+			out += " flags " + fl.text
+			f &^= fl.bit
+		}
+	}
+	if f != 0 {
+		out += " <expr:log-flags>"
+	}
+	return out
+}
+
+func renderReject(r *expr.Reject, family string) string {
 	switch r.Type {
-	case 0: // NFT_REJECT_ICMP_UNREACH
+	case 0: // NFT_REJECT_ICMP_UNREACH — icmp or icmpv6 by family
+		if family == famIPv6 {
+			return fmt.Sprintf("reject with icmpv6 type %d", r.Code)
+		}
 		return fmt.Sprintf("reject with icmp type %d", r.Code)
 	case 1: // NFT_REJECT_TCP_RST
 		return "reject with tcp reset"
 	case 2: // NFT_REJECT_ICMPX_UNREACH (inet family — portable)
 		return fmt.Sprintf("reject with icmpx type %d", r.Code)
 	}
-	return "reject"
+	return fmt.Sprintf("<expr:reject type=%d>", r.Type)
 }
 
 func renderLimit(l *expr.Limit) string {
-	unit := "second"
+	var unit string
 	switch l.Unit {
-	case 0:
+	case expr.LimitTimeSecond:
 		unit = "second"
-	case 1:
+	case expr.LimitTimeMinute:
 		unit = "minute"
-	case 2:
+	case expr.LimitTimeHour:
 		unit = "hour"
-	case 3:
+	case expr.LimitTimeDay:
 		unit = "day"
-	case 4:
+	case expr.LimitTimeWeek:
 		unit = "week"
+	default:
+		return fmt.Sprintf("<expr:limit unit=%d>", l.Unit)
 	}
-	return fmt.Sprintf("limit rate %d/%s", l.Rate, unit)
+	over := ""
+	if l.Over {
+		over = "over " // inverts the match; must never be lost
+	}
+	if l.Type == expr.LimitTypePktBytes {
+		s := fmt.Sprintf("limit rate %s%d bytes/%s", over, l.Rate, unit)
+		if l.Burst != 0 {
+			s += fmt.Sprintf(" burst %d bytes", l.Burst)
+		}
+		return s
+	}
+	s := fmt.Sprintf("limit rate %s%d/%s", over, l.Rate, unit)
+	if l.Burst != 0 {
+		s += fmt.Sprintf(" burst %d packets", l.Burst)
+	}
+	return s
 }
 
+func renderQuota(q *expr.Quota) string {
+	s := "quota "
+	if q.Over {
+		s += "over "
+	}
+	s += fmt.Sprintf("%d bytes", q.Bytes)
+	if q.Consumed != 0 {
+		s += fmt.Sprintf(" used %d bytes", q.Consumed)
+	}
+	return s
+}
+
+func renderMasq(m *expr.Masq) string {
+	if m.ToPorts {
+		return "masquerade <expr:masquerade-ports>"
+	}
+	var flags []string
+	if m.Random {
+		flags = append(flags, "random")
+	}
+	if m.FullyRandom {
+		flags = append(flags, "fully-random")
+	}
+	if m.Persistent {
+		flags = append(flags, "persistent")
+	}
+	if len(flags) == 0 {
+		return "masquerade"
+	}
+	return "masquerade " + strings.Join(flags, ",")
+}
+
+// renderNAT names the statement but not its target, which lives in
+// registers we don't decode.
 func renderNAT(n *expr.NAT) string {
 	verb := "nat"
 	switch n.Type {
@@ -788,5 +1213,5 @@ func renderNAT(n *expr.NAT) string {
 	case expr.NATTypeDestNAT:
 		verb = "dnat"
 	}
-	return verb
+	return verb + " <expr:nat-target>"
 }

@@ -201,7 +201,7 @@ func (e *Explorer) openEditorAdd(c *model.Chain) {
 	}
 	e.editorTitle.SetText(fmt.Sprintf(
 		"[::b]Add rule[::-]   %s %s %s",
-		c.Table.Family, c.Table.Name, c.Name))
+		c.Table.Family, esc(c.Table.Name), esc(c.Name)))
 	e.editorBody.SetText("", true)
 	e.editorComment.SetText("")
 	e.resetForm()
@@ -231,27 +231,20 @@ func (e *Explorer) openEditorReplace(r *model.Rule) {
 	}
 	e.editorTitle.SetText(fmt.Sprintf(
 		"[::b]Edit rule[::-]   %s %s %s   handle %d",
-		c.Table.Family, c.Table.Name, c.Name, r.Handle))
+		c.Table.Family, esc(c.Table.Name), esc(c.Name), r.Handle))
 	// Strip any trailing `comment "X"` so the body field is the body only;
 	// the comment goes into its own field.
 	body, comment := splitCommentFromNFT(r.NFT)
 	if r.Comment != "" {
 		comment = r.Comment
 	}
-	e.editorBody.SetText(body, true)
 	e.editorComment.SetText(comment)
 
-	// If the rule's expressions all decoded cleanly (no `<expr:T>`
-	// placeholders in NFT) we can faithfully repopulate the form
-	// from the rule's structured fields and let the operator edit
-	// via the form UI. If anything didn't decode, opening the form
-	// would silently drop the unknown clause on save — so we keep
-	// modeEdit in raw view for that case and let F8 toggle if the
-	// operator wants to try anyway.
-	if r.HasUnknownExpr {
-		e.resetForm()
-		e.showRawView()
-	} else {
+	// The form knows a handful of clauses and regenerates the whole body
+	// from them, so opening it on a rule it can't express would quietly
+	// drop or invert the rest (`ip saddr != X drop` → `ip saddr X drop`).
+	// Offer it only if it reproduces this rule; otherwise edit the text.
+	if !r.HasUnknownExpr && formCanExpress(r, body) {
 		e.formFields = formFieldsFromRule(r)
 		e.editorForm.Clear(true)
 		// Rebuild the form to apply the new field values — tview.Form
@@ -260,6 +253,15 @@ func (e *Explorer) openEditorReplace(r *model.Rule) {
 		// non-nil instead of starting from zero.
 		*e.editorForm = *e.buildEditorForm()
 		e.showFormView()
+	} else {
+		e.resetForm()
+		e.showRawView()
+	}
+	// Last, because building the form writes its own text to the body.
+	e.editorBody.SetText(body, true)
+	if r.HasUnknownExpr {
+		e.setStatus("[yellow]this rule has clauses nft-tui can't decode, shown as " + esc("<…>") +
+			" — replace them by hand; nft rejects them as they are[-]")
 	}
 
 	e.refreshEditorPreview()
@@ -285,7 +287,7 @@ func (e *Explorer) refreshEditorPreview() {
 		e.editorPreview.SetText("[gray](empty — type a rule body to preview)[-]")
 		return
 	}
-	e.editorPreview.SetText(op.NFT())
+	e.editorPreview.SetText(escLines(op.NFT()))
 }
 
 // currentEditorOp builds the staged.Op the editor would produce right
@@ -351,7 +353,7 @@ func (e *Explorer) openEditorInsert(r *model.Rule, after bool) {
 	}
 	e.editorTitle.SetText(fmt.Sprintf(
 		"[::b]Insert rule %s handle %d[::-]   %s %s %s",
-		rel, r.Handle, c.Table.Family, c.Table.Name, c.Name))
+		rel, r.Handle, c.Table.Family, esc(c.Table.Name), esc(c.Name)))
 	e.editorBody.SetText("", true)
 	e.editorComment.SetText("")
 	e.resetForm()
@@ -385,12 +387,12 @@ func (e *Explorer) stageFromEditor(_ bool) {
 		e.setStatus("[yellow]editor: rule body is empty — nothing to stage[-]")
 		return
 	}
-	e.staged.Append(op)
+	e.stage(op)
 	e.closeEditor()
 	e.refreshStatusBar(e.rs.FetchedAt)
 	e.setStatus(fmt.Sprintf(
-		"staged %s (total: %d) — Phase 3.3 will let you commit",
-		op.Describe(), e.staged.Len()))
+		"staged %s (total: %d) — D to review, F3 dry-run, F2 commit",
+		esc(op.Describe()), e.staged.Len()))
 }
 
 // splitCommentFromNFT finds a trailing ` comment "X"` token in raw nft

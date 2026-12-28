@@ -223,7 +223,7 @@ func (e *Explorer) refreshSearchResults(query string) {
 		label := fmt.Sprintf("%s %s › %s #%d  %s",
 			h.chain.Table.Family, h.chain.Table.Name, h.chain.Name,
 			h.rule.Handle, truncate(h.rule.NFT, 80))
-		e.searchResults.AddItem(label, "", 0, func() {
+		e.searchResults.AddItem(esc(label), "", 0, func() {
 			e.pages.HidePage("search")
 			e.jumpToChain(h.chain)
 			e.selectRule(h.rule)

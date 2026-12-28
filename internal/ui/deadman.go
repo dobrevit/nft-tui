@@ -1,11 +1,7 @@
 package ui
 
 import (
-	"context"
 	"fmt"
-	"log/slog"
-	"path/filepath"
-	"sync"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
@@ -22,7 +18,6 @@ const (
 	dmConfirm                       // showing "press Y to apply, Esc to cancel"
 	dmApply                         // snapshotting + restoring (transient)
 	dmCountdown                     // restored, countdown ticking
-	dmRolling                       // rollback in flight
 	dmDone                          // overlay hidden; final state in status bar
 	dmError                         // rollback failed — overlay shows error
 )
@@ -32,24 +27,21 @@ const (
 // for nftables turnarounds.
 const deadmanWindow = 60 * time.Second
 
-// deadmanState carries the runtime state for the dead-man's switch.
-// Pointer-only — held on Explorer.
+// confirmGrace is how long the countdown ignores Y after it appears.
+// The same key starts the restore, so without this a key repeat would
+// confirm it before the operator has seen anything.
+const confirmGrace = time.Second
+
+// deadmanState is what the overlay shows. Only the UI goroutine touches
+// it; the restore itself lives in guard, which runs independently.
 type deadmanState struct {
 	phase deadmanPhase
 	// snapshotPath is the file the operator asked us to restore from.
 	snapshotPath string
-	// rollbackPath is the auto-snapshot of the live ruleset taken just
-	// before the restore is applied. The 60-second timer (and the Esc
-	// affordance) restore from this file.
+	// rollbackPath is where the pre-restore ruleset is saved.
 	rollbackPath string
-	deadline     time.Time
-
-	confirmCh chan struct{}
-	cancelCh  chan struct{}
-	// sync.Once guards prevent a double-close panic when both the
-	// operator and the timer fire near-simultaneously.
-	confirmOnce sync.Once
-	cancelOnce  sync.Once
+	guard        *nft.Guard
+	shownAt      time.Time // when the countdown appeared
 }
 
 // buildDeadmanPage assembles the centred overlay for the restore
@@ -89,11 +81,13 @@ func (e *Explorer) deadmanInputCapture(ev *tcell.EventKey) *tcell.EventKey {
 		}
 	case dmCountdown:
 		if ev.Key() == tcell.KeyEscape {
-			e.deadman.cancelOnce.Do(func() { close(e.deadman.cancelCh) })
+			e.deadman.guard.Cancel()
 			return nil
 		}
 		if ev.Rune() == 'y' || ev.Rune() == 'Y' {
-			e.deadman.confirmOnce.Do(func() { close(e.deadman.confirmCh) })
+			if time.Since(e.deadman.shownAt) >= confirmGrace {
+				e.deadman.guard.Confirm()
+			}
 			return nil
 		}
 	case dmError:
@@ -109,8 +103,10 @@ func (e *Explorer) deadmanInputCapture(ev *tcell.EventKey) *tcell.EventKey {
 // confirmation overlay; nothing touches the kernel until the operator
 // presses Y.
 func (e *Explorer) requestRestore(snapshotPath string) {
-	if e.committer == nil {
-		e.setStatus("[red]restore requires --write[-]")
+	// Check the mode, not just the committer: one is always configured
+	// (`:w` needs it), and a restore flushes the whole ruleset.
+	if !e.writeMode || e.committer == nil {
+		e.setStatus("[red]read-only mode — start with --write to restore[-]")
 		return
 	}
 	if e.deadman == nil {
@@ -130,120 +126,84 @@ func (e *Explorer) requestRestore(snapshotPath string) {
 }
 
 // beginRestore is called when the operator confirms the initial prompt.
-// It snapshots the current ruleset to a rollback file, applies the
-// requested restore, and arms the 60-second timer.
+// The guard does the work; watchGuard only mirrors its progress.
 func (e *Explorer) beginRestore() {
 	e.deadman.phase = dmApply
+	e.deadman.rollbackPath = e.committer.RollbackPath()
+	e.deadman.guard = e.committer.GuardedRestore(
+		e.deadman.snapshotPath, e.deadman.rollbackPath, deadmanWindow)
+	e.activeGuard.Store(e.deadman.guard)
 	e.renderDeadman()
-
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-
-		// Step 1: capture rollback. If this fails we MUST NOT proceed —
-		// without a rollback file the dead-man's switch can't fire.
-		rollback := filepath.Join(
-			rollbackDir(e.committer),
-			fmt.Sprintf("rollback-%s.nft", time.Now().Format("20060102-150405.000")),
-		)
-		if err := e.committer.Snapshot(ctx, rollback); err != nil {
-			e.app.QueueUpdateDraw(func() {
-				e.closeDeadman(fmt.Sprintf(
-					"[red]restore aborted — could not capture rollback: %v[-]", err))
-			})
-			return
-		}
-		e.deadman.rollbackPath = rollback
-
-		// Step 2: apply the restore.
-		if err := e.committer.Restore(ctx, e.deadman.snapshotPath); err != nil {
-			e.app.QueueUpdateDraw(func() {
-				e.closeDeadman(fmt.Sprintf(
-					"[red]restore failed: %v — kernel unchanged[-]", err))
-			})
-			return
-		}
-		_ = e.committer.Audit(nft.AuditEntry{
-			Action: "restore",
-			File:   e.deadman.snapshotPath,
-		})
-		slog.Info("restore applied; arming dead-man's switch",
-			"source", e.deadman.snapshotPath,
-			"rollback", e.deadman.rollbackPath,
-			"deadline_s", int(deadmanWindow.Seconds()),
-		)
-
-		// Step 3: arm the timer. The next interaction is via deadmanLoop.
-		e.deadman.confirmCh = make(chan struct{})
-		e.deadman.cancelCh = make(chan struct{})
-		e.deadman.deadline = time.Now().Add(deadmanWindow)
-		e.deadman.phase = dmCountdown
-		e.app.QueueUpdateDraw(e.renderDeadman)
-		go e.deadmanLoop()
-	}()
+	go e.watchGuard(e.deadman.guard)
 }
 
-// deadmanLoop is the single goroutine that owns transitions out of
-// dmCountdown. It selects on confirm / cancel / tick; only ever one
-// path runs to completion, which avoids races on the rollback fire.
-func (e *Explorer) deadmanLoop() {
+// watchGuard keeps the overlay in step with g. If the terminal is
+// stalled these updates block — which is why nothing here has any part
+// in deciding or performing the rollback.
+func (e *Explorer) watchGuard(g *nft.Guard) {
+	select {
+	case <-g.Done():
+	case <-g.Armed():
+		e.app.QueueUpdateDraw(func() {
+			e.deadman.phase = dmCountdown
+			e.deadman.shownAt = time.Now()
+			e.renderDeadman()
+		})
+	}
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
 		select {
-		case <-e.deadman.confirmCh:
-			slog.Info("restore confirmed by operator", "rollback_retained", e.deadman.rollbackPath)
-			e.app.QueueUpdateDraw(func() {
-				e.deadman.phase = dmDone
-				e.closeDeadman(fmt.Sprintf(
-					"[green]restore confirmed — rollback file retained at %s[-]",
-					e.deadman.rollbackPath))
-				e.FullRebuild()
-			})
-			return
-		case <-e.deadman.cancelCh:
-			slog.Warn("restore cancelled by operator; rolling back")
-			e.executeRollback("[yellow]restore cancelled — rolled back[-]")
+		case <-g.Done():
+			e.app.QueueUpdateDraw(func() { e.finishRestore(g.Result()) })
 			return
 		case <-tick.C:
-			if time.Now().After(e.deadman.deadline) {
-				slog.Warn("dead-man's switch fired; auto-rolling back",
-					"window_s", int(deadmanWindow.Seconds()),
-				)
-				e.executeRollback("[yellow]dead-man's switch fired — auto-rolled back[-]")
-				return
-			}
 			e.app.QueueUpdateDraw(e.renderDeadman)
 		}
 	}
 }
 
-// executeRollback runs `nft -f rollback.nft`. Called from the
-// deadmanLoop goroutine — the Committer.Restore blocks while nft
-// applies, which is fine since the UI thread is free.
-func (e *Explorer) executeRollback(successMsg string) {
-	e.deadman.phase = dmRolling
-	e.app.QueueUpdateDraw(e.renderDeadman)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	err := e.committer.Restore(ctx, e.deadman.rollbackPath)
-	if err == nil {
-		_ = e.committer.Audit(nft.AuditEntry{
-			Action: "rollback",
-			File:   e.deadman.rollbackPath,
-		})
+// finishRestore shows how a guarded restore ended.
+func (e *Explorer) finishRestore(r nft.GuardResult) {
+	switch r.Outcome {
+	case nft.GuardConfirmed:
+		e.closeDeadman("[green]restore confirmed — rollback file retained at " + esc(e.deadman.rollbackPath) + "[-]")
+	case nft.GuardCancelled:
+		e.closeDeadman("[yellow]restore cancelled — rolled back[-]")
+	case nft.GuardExpired:
+		e.closeDeadman("[yellow]dead-man's switch fired — auto-rolled back[-]")
+	case nft.GuardRollbackFailed:
+		e.deadman.phase = dmError
+		e.renderDeadman()
+		e.setStatus("[red]rollback FAILED: " + esc(r.Err.Error()) + "[-]")
+		return
+	default:
+		e.closeDeadman("[red]restore aborted — previous ruleset in place: " + esc(r.Err.Error()) + "[-]")
+		return
 	}
-	e.app.QueueUpdateDraw(func() {
-		if err != nil {
-			e.deadman.phase = dmError
-			e.renderDeadman()
-			e.setStatus(fmt.Sprintf("[red]rollback FAILED: %v[-]", err))
-			return
-		}
-		e.closeDeadman(successMsg)
-		e.FullRebuild()
-	})
+	msg := e.status.GetText(false)
+	e.FullRebuild()
+	e.setStatus(msg)
+}
+
+// Shutdown must be called before the process exits, however that came
+// about. If a restore is waiting for confirmation it is rolled back, and
+// Shutdown returns once that's done: dying with the countdown running
+// would leave an unconfirmed ruleset in place for good. ok is false if
+// there was nothing to do. Safe to call from any goroutine, repeatedly.
+func (e *Explorer) Shutdown() (result nft.GuardResult, ok bool) {
+	g := e.activeGuard.Load()
+	if g == nil {
+		return nft.GuardResult{}, false
+	}
+	select {
+	case <-g.Done():
+		return g.Result(), false // settled before we were asked to exit
+	default:
+	}
+	g.Cancel()
+	<-g.Done()
+	return g.Result(), true
 }
 
 // closeDeadman hides the overlay and surfaces msg on the status bar.
@@ -273,14 +233,14 @@ func (e *Explorer) renderDeadman() {
 				"state is captured first; if you don't confirm within %s you\n"+
 				"will be automatically rolled back.\n\n"+
 				"  [yellow]Y[-] apply (with auto-rollback)        [yellow]Esc[-] cancel",
-			e.deadman.snapshotPath, deadmanWindow))
+			esc(e.deadman.snapshotPath), deadmanWindow))
 
 	case dmApply:
 		e.deadmanView.SetText(
 			"[gray]applying restore — taking rollback snapshot, then nft -f…[-]")
 
 	case dmCountdown:
-		remaining := time.Until(e.deadman.deadline).Round(time.Second)
+		remaining := time.Until(e.deadman.guard.Deadline()).Round(time.Second)
 		if remaining < 0 {
 			remaining = 0
 		}
@@ -291,12 +251,8 @@ func (e *Explorer) renderDeadman() {
 				"  rollback: %s\n\n"+
 				"  %s   %s remaining\n\n"+
 				"  [yellow]Y[-] keep new ruleset    [yellow]Esc[-] roll back now",
-			deadmanWindow, e.deadman.snapshotPath, e.deadman.rollbackPath,
+			deadmanWindow, esc(e.deadman.snapshotPath), esc(e.deadman.rollbackPath),
 			bar, remaining))
-
-	case dmRolling:
-		e.deadmanView.SetText(
-			"[gray]rolling back — applying rollback snapshot via nft -f…[-]")
 
 	case dmError:
 		e.deadmanView.SetText(fmt.Sprintf(
@@ -305,7 +261,7 @@ func (e *Explorer) renderDeadman() {
 				"nft -f returned an error. The rollback file is preserved at:\n\n"+
 				"  %s\n\n"+
 				"Investigate manually. Press [yellow]Esc[-] to dismiss this overlay.",
-			e.deadman.rollbackPath))
+			esc(e.deadman.rollbackPath)))
 	}
 }
 
@@ -340,14 +296,4 @@ func countdownBar(remaining, total time.Duration) string {
 	}
 	bar += "[-]"
 	return bar
-}
-
-// rollbackDir picks where to write rollback snapshots. Uses the
-// Committer's audit dir if configured, else the OS temp dir. Falls
-// back gracefully so a restore never fails purely on bad paths.
-func rollbackDir(c *nft.Committer) string {
-	if c != nil && c.AuditDir != "" {
-		return c.AuditDir
-	}
-	return nft.DefaultAuditDir()
 }
