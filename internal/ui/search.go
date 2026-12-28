@@ -80,9 +80,7 @@ func (e *Explorer) buildFilterInput() *tview.InputField {
 		SetFieldWidth(0)
 	in.SetChangedFunc(func(text string) {
 		e.filter = text
-		if e.currentChain != nil {
-			e.showChain(e.currentChain)
-		}
+		e.refreshDetail()
 	})
 	in.SetDoneFunc(func(key tcell.Key) {
 		switch key {
@@ -95,19 +93,18 @@ func (e *Explorer) buildFilterInput() *tview.InputField {
 			// Keep filter, hide input.
 			e.hideFilter()
 		}
-		if e.currentChain != nil {
-			e.showChain(e.currentChain)
-		}
+		e.refreshDetail()
 	})
 	return in
 }
 
 // showFilter expands the filter input below the rule table and focuses it.
-// No-op unless a chain is currently being shown.
+// No-op unless a chain or set is currently being shown.
 func (e *Explorer) showFilter() {
-	if e.currentChain == nil {
+	if e.currentChain == nil && e.currentSet == nil {
 		return
 	}
+	e.setFlex.ResizeItem(e.filterInput, 1, 0)
 	e.rulesFlex.ResizeItem(e.filterInput, 1, 0)
 	e.app.SetFocus(e.filterInput)
 }
@@ -116,7 +113,8 @@ func (e *Explorer) showFilter() {
 // applied to the rule table.
 func (e *Explorer) hideFilter() {
 	e.rulesFlex.ResizeItem(e.filterInput, 0, 0)
-	e.app.SetFocus(e.rules)
+	e.setFlex.ResizeItem(e.filterInput, 0, 0)
+	e.app.SetFocus(e.detailFocus())
 }
 
 // --- Global search (`:` modal) --------------------------------------------

@@ -259,6 +259,34 @@ Stage a delete of the selected rule.
 .B D
 Open the staged-changes / diff page.
 
+.SS Sets and maps
+With a set or map selected,
+.BR a ,
+.B e
+and
+.B d
+(all requiring \-write) and
+.B y
+act on its elements.
+.TP
+.B a
+Add elements. Type or paste them, one per line or separated by commas;
+lines starting with # are ignored. Options and values are written as in
+.BR nft (8):
+.EX
+192.0.2.1 timeout 1h comment "scanner"
+22 : accept
+.EE
+.TP
+.B e
+Change the selected element. It is deleted and added again in one
+transaction, so its counter and timeout start over.
+.TP
+.B d
+Stage a delete of the selected element and move to the next one.
+.PP
+Sets that are part of a rule are changed by editing the rule.
+
 .SS Diff page
 .TP
 .B F3
@@ -269,8 +297,8 @@ Dry-run via
 Commit via
 .BR "nft \-f"
 (requires a passing dry-run).
-Refused if a rule you picked has been changed, removed or renumbered by
-another program since; unstage the edit and pick the rule again.
+Refused if a rule or map entry you picked has been changed, removed or
+renumbered by another program since; unstage the edit and pick it again.
 Then press
 .B Y
 within 60 seconds to keep the change; otherwise it is rolled back.

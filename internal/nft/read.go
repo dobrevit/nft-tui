@@ -211,6 +211,9 @@ func (c *Conn) readSet(s *nftables.Set, t *model.Table) (*model.Set, []nftables.
 		Name:    s.Name,
 		KeyType: s.KeyType.Name,
 		IsMap:   s.IsMap,
+
+		Anonymous: s.Anonymous,
+		Comment:   model.Printable(s.Comment),
 		Flags: model.SetFlags{
 			Constant: s.Constant,
 			Dynamic:  s.Dynamic,

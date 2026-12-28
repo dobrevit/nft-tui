@@ -38,6 +38,9 @@ follow-ups.
 - **Staged edits** (`--write`): `a` add, `o`/`O` insert, `e` edit, `d` delete;
   `D` opens the diff page; F3 dry-runs via `nft -c`, F2 commits via `nft -f`.
   If another program changed a rule after you picked it, the commit is refused
+- **Edit sets and maps**: with a set selected, `a` adds elements (type or paste
+  a list), `e` changes one, `d` deletes. Mistyped addresses are caught before
+  nft would look them up in the DNS
 - **Form + raw editor**, F8 toggles. The form covers the common-case fields;
   raw mode handles 100% of nftables. Clauses that can't be shown (iptables-nft extensions, or
   uncommon ones if `nft` isn't installed) appear as `<…>` placeholders, which

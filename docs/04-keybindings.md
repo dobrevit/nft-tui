@@ -43,6 +43,21 @@ in `man nft-tui`.
 | `d`       | Stage a delete of the selected rule                 |
 | `y`       | Yank canonical `nft` syntax via OSC 52              |
 
+## Set or map (right pane, requires `--write` for edits)
+
+| Key       | Action                                                    |
+|-----------|-----------------------------------------------------------|
+| `j` / `k` | Move row                                                  |
+| `a`       | Add elements: one per line or comma-separated; lines starting with `#` are ignored |
+| `e`       | Change the selected element (deletes it and adds the new one in one transaction; its counter and timeout restart) |
+| `d`       | Stage a delete of the selected element and move to the next |
+| `y`       | Yank the element via OSC 52                               |
+| `/`       | Filter by element, value or comment                       |
+
+In the dialog, `F5` stages, `F6` stages and opens the diff page, `Esc` cancels.
+Sets that are part of a rule (`tcp dport { 22, 80 }`) are changed by editing
+the rule.
+
 ## Editor page
 
 | Key         | Action                                            |
