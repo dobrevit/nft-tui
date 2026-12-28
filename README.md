@@ -127,19 +127,22 @@ verify before installing:
 # 1. Download the release artifacts:
 #    nft-tui_<version>_linux_amd64.tar.gz
 #    checksums.txt
-#    checksums.txt.sig
-#    checksums.txt.pem
+#    checksums.txt.sigstore.json
 
 # 2. Verify the signature against the GitHub workflow identity.
 cosign verify-blob \
   --certificate-identity-regexp 'https://github.com/dobrevit/nft-tui' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --cert checksums.txt.pem --signature checksums.txt.sig \
+  --bundle checksums.txt.sigstore.json \
   checksums.txt
 
 # 3. Verify the artifact against the (now-trusted) checksum.
 sha256sum --check --ignore-missing checksums.txt
 ```
+
+Releases up to v1.0.6 ship `checksums.txt.sig` and `checksums.txt.pem`
+instead of the bundle; for those, replace `--bundle …` with
+`--cert checksums.txt.pem --signature checksums.txt.sig`.
 
 Each archive and binary also ships an SPDX-JSON SBOM
 (`<artifact>.sbom.json`) for downstream scanners.

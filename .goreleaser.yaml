@@ -67,18 +67,17 @@ checksum:
 #   cosign verify-blob \
 #     --certificate-identity-regexp 'https://github.com/dobrevit/nft-tui' \
 #     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-#     --cert checksums.txt.pem --signature checksums.txt.sig \
+#     --bundle checksums.txt.sigstore.json \
 #     checksums.txt
 signs:
   - cmd: cosign
-    signature: '${artifact}.sig'
-    certificate: '${artifact}.pem'
+    # cosign 3 writes signature, certificate and Rekor proof to a single
+    # bundle, and refuses the separate .sig / .pem outputs.
+    signature: '${artifact}.sigstore.json'
     args:
       - sign-blob
       - '--yes'
-      - '--oidc-issuer=https://token.actions.githubusercontent.com'
-      - '--output-certificate=${certificate}'
-      - '--output-signature=${signature}'
+      - '--bundle=${signature}'
       - '${artifact}'
     artifacts: checksum
 
