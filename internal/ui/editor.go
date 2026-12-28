@@ -218,8 +218,11 @@ func (e *Explorer) openEditorAdd(c *model.Chain) {
 // form's structured fields is more complex than this phase ships;
 // the operator can hit F8 once they've cleared the body to switch.
 func (e *Explorer) openEditorReplace(r *model.Rule) {
-	if !e.writeMode {
-		e.setStatus("[yellow]read-only mode — start with --write to edit[-]")
+	if !e.canWrite() {
+		return
+	}
+	if fate := e.fate(r); fate != "" {
+		e.notify(fmt.Sprintf("[yellow]rule #%d is %s — press D to review or unstage[-]", r.Handle, fate))
 		return
 	}
 	c := r.Chain
@@ -234,12 +237,12 @@ func (e *Explorer) openEditorReplace(r *model.Rule) {
 	e.editorTitle.SetText(fmt.Sprintf(
 		"[::b]Edit rule[::-]   %s %s %s   handle %d",
 		c.Table.Family, esc(c.Table.Name), esc(c.Name), r.Handle))
-	// Strip any trailing `comment "X"` so the body field is the body only;
-	// the comment goes into its own field.
-	body, comment := splitCommentFromNFT(r.NFT)
-	if r.Comment != "" {
-		comment = r.Comment
-	}
+	body, comment, _ := e.stagedText(r)
+	e.loadEditor(r, body, comment)
+}
+
+// loadEditor puts the text of r, or what it was changed to, in the editor.
+func (e *Explorer) loadEditor(r *model.Rule, body, comment string) {
 	e.editorComment.SetText(comment)
 
 	// The form knows a handful of clauses and regenerates the whole body
@@ -337,10 +340,16 @@ func (e *Explorer) currentEditorOp() staged.Op {
 // openEditorInsert opens the editor in modeInsert anchored on r. The
 // `after` flag selects between `insert rule … position H` (before)
 // and `add rule … position H` (after).
-func (e *Explorer) openEditorInsert(r *model.Rule, after bool) {
-	if !e.writeMode {
-		e.setStatus("[yellow]read-only mode — start with --write to insert[-]")
-		return
+//
+// It returns false if that isn't possible.
+func (e *Explorer) openEditorInsert(r *model.Rule, after bool) bool {
+	if !e.canWrite() {
+		return false
+	}
+	if _, moved, ok := e.stagedOrder(r.Chain); !ok || moved[r] {
+		// It would end up where r used to be.
+		e.notify(fmt.Sprintf("[yellow]rule #%d is staged to move — commit that first, or pick a rule that stays[-]", r.Handle))
+		return false
 	}
 	c := r.Chain
 	e.editorMode = modeInsert
@@ -366,6 +375,7 @@ func (e *Explorer) openEditorInsert(r *model.Rule, after bool) {
 	e.refreshEditorPreview()
 	e.pages.ShowPage("editor")
 	e.app.SetFocus(e.editorForm)
+	return true
 }
 
 // showFormView and showRawView force the editor into one of the two
@@ -392,8 +402,13 @@ func (e *Explorer) stageFromEditor(_ bool) {
 		e.setStatus("[yellow]editor: rule body is empty — nothing to stage[-]")
 		return
 	}
-	e.stage(op)
+	if r, ok := op.(*staged.ReplaceRule); ok {
+		e.stageReplace(r)
+	} else {
+		e.stage(op)
+	}
 	e.closeEditor()
+	e.refreshDetail()
 	e.refreshStatusBar(e.rs.FetchedAt)
 	e.setStatus(fmt.Sprintf(
 		"staged %s (total: %d) — D to review, F3 dry-run, F2 commit",

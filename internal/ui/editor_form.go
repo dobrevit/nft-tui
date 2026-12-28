@@ -38,6 +38,7 @@ type formFields struct {
 	sport    string
 	dport    string
 	counter  bool
+	counts   string // the values the rule's counter has, to keep them
 	log      bool
 	logPref  string
 	verdict  string // "accept" | "drop" | "reject" | "return"
@@ -62,6 +63,9 @@ func formFieldsFromRule(r *model.Rule) *formFields {
 	ff.sport = r.SPort
 	ff.dport = r.DPort
 	ff.counter = r.Counter.Present
+	if c := r.Counter; c.Packets > 0 || c.Bytes > 0 {
+		ff.counts = fmt.Sprintf(" packets %d bytes %d", c.Packets, c.Bytes)
+	}
 	ff.verdict = r.Verdict
 
 	// Proto: the form dropdown has "any" as the zero option; map an
@@ -162,7 +166,7 @@ func (f *formFields) regenerateBody() string {
 		parts = append(parts, s)
 	}
 	if f.counter {
-		parts = append(parts, "counter")
+		parts = append(parts, "counter"+f.counts)
 	}
 	if f.verdict != "" {
 		parts = append(parts, f.verdict)
@@ -377,7 +381,7 @@ func (e *Explorer) toggleEditorView() {
 		// The first change in the form overwrites the text, so don't
 		// switch to it while the text says something the form doesn't.
 		body := normaliseBody(e.editorBody.GetText())
-		if body != "" && body != e.formFields.regenerateBody() {
+		if body != "" && body != normaliseBody(e.formFields.regenerateBody()) {
 			e.setStatus("[yellow]the form can't represent this rule text — clear it first to use the form[-]")
 			return
 		}

@@ -1,6 +1,9 @@
 package ui
 
-import "sort"
+import (
+	"slices"
+	"sort"
+)
 
 // ruleSortMode picks which column the rule list is ordered by. The
 // natural mode preserves the kernel-evaluation order (the rules' own
@@ -24,19 +27,20 @@ func (e *Explorer) sortDisplayedRules() {
 	if e.ruleSort == ruleSortNatural && !e.ruleSortReverse {
 		return // already in kernel-evaluation order, nothing to do
 	}
+	if e.ruleSort == ruleSortNatural {
+		slices.Reverse(e.displayedRules)
+		return
+	}
 	less := func(i, j int) bool {
 		switch e.ruleSort {
 		case ruleSortByPackets:
 			return e.displayedRules[i].Counter.Packets > e.displayedRules[j].Counter.Packets
-		case ruleSortByBytes:
+		default:
 			return e.displayedRules[i].Counter.Bytes > e.displayedRules[j].Counter.Bytes
-		default: // ruleSortNatural with reverse on
-			return e.displayedRules[i].Handle > e.displayedRules[j].Handle
 		}
 	}
 	if e.ruleSortReverse {
-		// Invert the comparator: ascending counters / chronological
-		// (oldest handle first when reversed-natural).
+		// Invert the comparator: ascending counters.
 		original := less
 		less = func(i, j int) bool { return original(j, i) }
 	}

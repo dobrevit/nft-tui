@@ -216,7 +216,7 @@ func TestStagedOpsRememberTheirRule(t *testing.T) {
 			if len(ops) != 1 {
 				t.Fatalf("staged %d ops", len(ops))
 			}
-			if _, got := ops[0].(staged.RuleOp).Rule(); got != id {
+			if got := ops[0].(staged.RuleOp).Rules()[0].ID; got != id {
 				t.Errorf("op has identity %v, want that of the rule picked", got)
 			}
 			if s := e.renderDiffSummary(ops); strings.Contains(s, staleMark) {

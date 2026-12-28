@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -180,7 +181,7 @@ func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 		case *staged.InsertRule:
 			fmt.Fprintf(&b, "[green]+ insert[-] %s %s %s @position %d\n      %s",
 				v.Family, esc(v.Table), esc(v.Chain), v.Position, escLines(v.Body))
-			if _, ok := e.pickedRule(v); !ok {
+			if e.isStale(v) {
 				b.WriteString(staleMark)
 			}
 			b.WriteByte('\n')
@@ -188,7 +189,7 @@ func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 		case *staged.DeleteRule:
 			fmt.Fprintf(&b, "[red]- delete[-]  %s %s %s handle %d",
 				v.Family, esc(v.Table), esc(v.Chain), v.Handle)
-			if old, ok := e.pickedRule(v); ok {
+			if old, ok := e.pickedRule(v, v.Rules()[0]); ok {
 				fmt.Fprintf(&b, "\n      [red]was:[-] %s", esc(old))
 			} else {
 				b.WriteString(staleMark)
@@ -198,7 +199,7 @@ func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 		case *staged.ReplaceRule:
 			fmt.Fprintf(&b, "[yellow]~ replace[-] %s %s %s handle %d\n",
 				v.Family, esc(v.Table), esc(v.Chain), v.Handle)
-			old, ok := e.pickedRule(v)
+			old, ok := e.pickedRule(v, v.Rules()[0])
 			if ok {
 				fmt.Fprintf(&b, "      [red]- %s[-]\n", esc(old))
 			}
@@ -207,6 +208,34 @@ func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 				fmt.Fprintf(&b, ` comment "%s"`, esc(v.Comment))
 			}
 			if !ok {
+				b.WriteString(staleMark)
+			}
+			b.WriteByte('\n')
+
+		case *staged.MoveRules:
+			fmt.Fprintf(&b, "[yellow]↕ move[-]    %s", esc(v.String()))
+			for i := range v.Moves {
+				m := &v.Moves[i]
+				side := "before"
+				if m.After {
+					side = "after"
+				}
+				fmt.Fprintf(&b, "\n      #%d to %s #%d", m.Rule.Handle, side, m.To.Handle)
+				if to, ok := e.pickedRule(v, m.To); ok {
+					fmt.Fprintf(&b, " (%s)", esc(truncate(to, 40)))
+				}
+				old, ok := e.pickedRule(v, m.Rule)
+				body, comment := splitCommentFromNFT(old)
+				if ok && (normaliseBody(body) != normaliseBody(m.Body) || comment != m.Comment) {
+					fmt.Fprintf(&b, "\n      [red]- %s[-]\n      [green]+ %s[-]", esc(old), escLines(m.Body))
+					if m.Comment != "" {
+						fmt.Fprintf(&b, ` comment "%s"`, esc(m.Comment))
+					}
+				} else {
+					fmt.Fprintf(&b, "\n      %s", escLines(m.Body))
+				}
+			}
+			if e.isStale(v) {
 				b.WriteString(staleMark)
 			}
 			b.WriteByte('\n')
@@ -288,8 +317,10 @@ const maxShownElements = 10
 func (e *Explorer) isStale(op staged.Op) bool {
 	switch v := op.(type) {
 	case staged.RuleOp:
-		_, ok := e.pickedRule(v)
-		return !ok
+		return slices.ContainsFunc(v.Rules(), func(p staged.PickedRule) bool {
+			_, ok := e.pickedRule(v, p)
+			return !ok
+		})
 	case staged.ContentsOp:
 		digest, _, ok := e.contentsOf(v)
 		return !ok || digest != v.Contents()
@@ -312,13 +343,12 @@ func (e *Explorer) isStale(op staged.Op) bool {
 	return false
 }
 
-// pickedRule returns the text of the rule op refers to. ok is false if
+// pickedRule returns the text of p, a rule op refers to. ok is false if
 // that place in the ruleset no longer holds the rule the operator picked.
-func (e *Explorer) pickedRule(op staged.RuleOp) (text string, ok bool) {
+func (e *Explorer) pickedRule(op staged.Op, p staged.PickedRule) (text string, ok bool) {
 	family, table, chain := op.Target()
-	handle, id := op.Rule()
-	r, ok := e.ruleIdx[fmt.Sprintf("%s|%s|%s|%d", family, table, chain, handle)]
-	if !ok || r.ID != id {
+	r, ok := e.ruleIdx[fmt.Sprintf("%s|%s|%s|%d", family, table, chain, p.Handle)]
+	if !ok || r.ID != p.ID {
 		return "", false
 	}
 	return r.NFT, true

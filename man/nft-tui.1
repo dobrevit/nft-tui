@@ -256,6 +256,23 @@ Edit (replace) the selected rule.
 .B d
 Stage a delete of the selected rule.
 .TP
+\fBJ\fR / \fBK\fR
+Move the selected rule down / up in its chain. The list shows rules in the
+order they will have.
+.TP
+.B t
+Disable the selected rule, or enable it again. A disabled rule stays where it
+is, with
+.B iifname \(dqnft-tui:off\(dq
+in front of it. No interface can have that name, so it matches nothing.
+.TP
+.B C
+Give the selected rule a counter, or remove it.
+.TP
+\fBy\fR, \fBp\fR
+Copy the selected rule; put the copy after the selected rule, by way of the
+editor.
+.TP
 .B D
 Open the staged-changes / diff page.
 

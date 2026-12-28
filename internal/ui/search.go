@@ -234,6 +234,7 @@ func (e *Explorer) refreshSearchResults(query string) {
 func (e *Explorer) jumpToChain(c *model.Chain) {
 	if node, ok := e.nodeByChain[c]; ok {
 		e.tree.SetCurrentNode(node)
+		e.onTreeChange(node) // the tree itself does that only when drawn
 		e.app.SetFocus(e.tree)
 	}
 }
@@ -244,16 +245,11 @@ func (e *Explorer) selectRule(r *model.Rule) {
 	if e.currentChain == nil {
 		return
 	}
-	display := 1
-	for _, rr := range e.currentChain.Rules {
-		if !ruleMatches(rr, e.filter) {
-			continue
-		}
-		if rr.Handle == r.Handle {
-			e.rules.Select(display, 0)
+	for i, rr := range e.displayedRules {
+		if rr == r {
+			e.rules.Select(i+1, 0)
 			e.app.SetFocus(e.rules)
 			return
 		}
-		display++
 	}
 }

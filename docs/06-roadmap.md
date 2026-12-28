@@ -130,7 +130,7 @@ v1.1 is released once everything here is done.
 | 1  | Readable rules: NAT targets, named objects, marks, `fib`, … as nft prints them         | done    |
 | 2  | Edit the elements of sets and maps: add, change, delete                                | done    |
 | 3  | Manage tables, chains, sets and maps: create, delete, flush; change a chain's policy   | done    |
-| 4  | Move, copy and disable rules; toggle a rule's counter                                  | planned |
+| 4  | Move, copy and disable rules; toggle a rule's counter                                  | done    |
 | 5  | Undo the last commit; browse history from the audit log                                | planned |
 | 6  | Save to `/etc/nftables.conf`, show when the live rules differ from it, and the diff    | planned |
 | 7  | Packet tracing (`nft monitor trace`)                                                   | planned |

@@ -100,6 +100,12 @@ type Rule struct {
 	SearchKey string `json:"-"`
 }
 
+// OffMark is what we put in front of a rule to disable it. It stays where
+// it is, with its counter, and survives saving and reloading the ruleset.
+// The kernel allows no colon in the name of an interface, so this never
+// matches.
+const OffMark = `iifname "nft-tui:off"`
+
 // RuleID pins down one rule as it was when we read it. A handle doesn't:
 // reloading a ruleset file recreates its tables, and handles start over
 // from there; `nft replace rule` puts new contents under the old handle.
