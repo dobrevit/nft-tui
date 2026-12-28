@@ -17,7 +17,7 @@
 # Alpine base provides only the `nft` userspace tool used for
 # commit and restore.
 
-FROM alpine:3.22
+FROM alpine:3.25
 
 # nftables ships the `nft` CLI; ca-certificates makes outbound TLS
 # work if the operator ever curls a snapshot from somewhere; tini
