@@ -40,7 +40,8 @@ const helpText = `[::b]nft-tui — keybindings[::-]
 
   [yellow]Diff page[-]
     F3        dry-run via nft -c -f
-    F2        commit via nft -f (after F3 passes)
+    F2        commit via nft -f (after F3 passes); then Y within
+              60 seconds to keep it, or it is rolled back
     u / U     unstage last / unstage all
 
   [yellow]Modes[-]

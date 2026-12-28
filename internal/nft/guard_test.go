@@ -3,12 +3,13 @@ package nft
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/dobrevit/nft-tui/internal/model"
+	"github.com/dobrevit/nft-tui/internal/staged"
 )
 
 // fakeKernel records every script applied through a Guard.
@@ -17,6 +18,8 @@ type fakeKernel struct {
 	applied []string
 	fail    func(n int) error
 	slow    chan struct{} // if set, the first apply blocks until closed
+
+	noWayBack error // what checking the rollback script returns
 }
 
 func (k *fakeKernel) apply(_ context.Context, script []byte) error {
@@ -36,16 +39,13 @@ func (k *fakeKernel) apply(_ context.Context, script []byte) error {
 
 func startGuard(t *testing.T, k *fakeKernel, window time.Duration) *Guard {
 	t.Helper()
-	src := filepath.Join(t.TempDir(), "new.nft")
-	if err := os.WriteFile(src, []byte("NEW"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	g := newGuard(window)
 	g.retry = time.Millisecond
-	g.snapshot = func(context.Context, string) ([]byte, error) { return []byte("OLD"), nil }
-	g.apply = k.apply
+	g.capture = func(context.Context, string) ([]byte, error) { return []byte("OLD"), nil }
+	g.check = func(context.Context, []byte) error { return k.noWayBack }
+	g.revert = k.apply
 	g.audit = func(AuditEntry) error { return nil }
-	go g.run(src, "rollback.nft")
+	go g.run("rollback.nft", func(ctx context.Context) error { return k.apply(ctx, []byte("NEW")) })
 	return g
 }
 
@@ -100,6 +100,10 @@ func TestGuard(t *testing.T) {
 			if !slices.Equal(k.applied, tc.applied) {
 				t.Errorf("applied %q, want %q", k.applied, tc.applied)
 			}
+			wantBack := tc.outcome == GuardCancelled || tc.outcome == GuardExpired
+			if g.Result().RolledBack != wantBack {
+				t.Errorf("RolledBack = %v, want %v", !wantBack, wantBack)
+			}
 		})
 	}
 }
@@ -114,5 +118,35 @@ func TestGuardCancelDuringApply(t *testing.T) {
 	wait(t, g.Done(), "done")
 	if g.Result().Outcome != GuardCancelled || !slices.Equal(k.applied, []string{"NEW", "OLD"}) {
 		t.Errorf("got %+v, applied %q", g.Result(), k.applied)
+	}
+}
+
+// If the current ruleset can't be put back, the change must not happen.
+func TestGuardRefusesWithoutWayBack(t *testing.T) {
+	k := &fakeKernel{noWayBack: errors.New("syntax error")}
+	g := startGuard(t, k, time.Hour)
+	wait(t, g.Done(), "done")
+	if r := g.Result(); r.Outcome != GuardAborted || !errors.Is(r.Err, ErrNoRollback) {
+		t.Errorf("got %+v, want an abort with ErrNoRollback", r)
+	}
+	if len(k.applied) != 0 {
+		t.Errorf("applied %q anyway", k.applied)
+	}
+}
+
+func TestTouchedTables(t *testing.T) {
+	add := func(table, body string) staged.Op {
+		return &staged.AddRule{Family: model.FamilyINet, Table: table, Chain: "c", Body: body}
+	}
+	got, ok := touchedTables([]staged.Op{add("a", "accept"), add("b", "tcp dport { 1, 2 } drop"), add("a", "drop")})
+	want := []tableRef{{model.FamilyINet, "a"}, {model.FamilyINet, "b"}}
+	if !ok || !slices.Equal(got, want) {
+		t.Errorf("got %v %v, want %v", got, ok, want)
+	}
+	// Bodies that smuggle in other statements can touch any table.
+	for _, body := range []string{"accept; flush table inet z", "accept\ndelete table inet z"} {
+		if _, ok := touchedTables([]staged.Op{add("a", body)}); ok {
+			t.Errorf("%q: claimed to know which tables it touches", body)
+		}
 	}
 }

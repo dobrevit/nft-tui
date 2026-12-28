@@ -1,12 +1,17 @@
 package ui
 
 import (
+	"errors"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 
 	"github.com/dobrevit/nft-tui/internal/model"
 	"github.com/dobrevit/nft-tui/internal/nft"
+	"github.com/dobrevit/nft-tui/internal/staged"
 )
 
 func testExplorer(writeMode bool) (*Explorer, *model.Chain) {
@@ -112,5 +117,61 @@ func TestShutdownWithoutRestore(t *testing.T) {
 	e, _ := testExplorer(true)
 	if _, acted := e.Shutdown(); acted {
 		t.Error("nothing to shut down")
+	}
+}
+
+// Once a guarded change has been through the kernel, handles may belong
+// to different rules: a leftover "delete handle 7" could hit any of them.
+func TestStagedOpsDontOutliveTheirHandles(t *testing.T) {
+	aborted := errors.New("boom")
+	for _, tc := range []struct {
+		name      string
+		commitOps int
+		result    nft.GuardResult
+		keep      bool
+	}{
+		{"commit confirmed", 1, nft.GuardResult{Outcome: nft.GuardConfirmed}, false},
+		{"commit cancelled", 1, nft.GuardResult{Outcome: nft.GuardCancelled, RolledBack: true}, false},
+		{"commit expired", 1, nft.GuardResult{Outcome: nft.GuardExpired, RolledBack: true}, false},
+		{"commit rollback failed", 1, nft.GuardResult{Outcome: nft.GuardRollbackFailed, Err: aborted}, false},
+		{"commit timed out", 1, nft.GuardResult{Err: aborted, RolledBack: true}, false},
+		{"commit rejected", 1, nft.GuardResult{Err: aborted}, true},
+		{"commit without way back", 1, nft.GuardResult{Err: nft.ErrNoRollback}, true},
+		{"restore confirmed", 0, nft.GuardResult{Outcome: nft.GuardConfirmed}, false},
+		{"restore cancelled", 0, nft.GuardResult{Outcome: nft.GuardCancelled, RolledBack: true}, false},
+		{"restore rejected", 0, nft.GuardResult{Err: aborted}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, _ := testExplorer(true)
+			e.stage(&staged.DeleteRule{Family: model.FamilyINet, Table: "t", Chain: "c", Handle: 7})
+			e.deadman = &deadmanState{phase: dmCountdown, commitOps: tc.commitOps}
+			e.finishGuard(tc.result)
+			if kept := e.staged.Len() > 0; kept != tc.keep {
+				t.Errorf("staged ops kept = %v, want %v", kept, tc.keep)
+			}
+			front, _ := e.pages.GetFrontPage()
+			if asked := front == "confirm-commit"; asked != errors.Is(tc.result.Err, nft.ErrNoRollback) {
+				t.Errorf("front page %q", front)
+			}
+			if failed := front == "deadman"; failed != (tc.result.Outcome == nft.GuardRollbackFailed) {
+				t.Errorf("front page %q", front)
+			}
+		})
+	}
+}
+
+// The refresh that follows every change must not wipe its outcome.
+func TestOutcomeStaysUntilKeyPress(t *testing.T) {
+	e, _ := testExplorer(true)
+	e.deadman = &deadmanState{phase: dmCountdown, commitOps: 1}
+	e.finishGuard(nft.GuardResult{Outcome: nft.GuardExpired, RolledBack: true})
+	e.refreshStatusBar(time.Now())
+	if got := e.status.GetText(true); !strings.Contains(got, "rolled back") {
+		t.Errorf("status bar lost the outcome: %q", got)
+	}
+	e.handleKey(tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone))
+	e.refreshStatusBar(time.Now())
+	if got := e.status.GetText(true); strings.Contains(got, "rolled back") {
+		t.Errorf("outcome still shown after a key press: %q", got)
 	}
 }

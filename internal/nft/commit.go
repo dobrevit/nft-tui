@@ -85,7 +85,7 @@ func (c *Committer) Commit(ctx context.Context, ops []staged.Op) (auditPath stri
 	if err := c.run(ctx, "-f", path); err != nil {
 		if ctx.Err() != nil {
 			// We killed nft; the kernel may have the transaction already.
-			return "", fmt.Errorf("commit timed out, outcome unknown — reload with R before retrying: %w", err)
+			return "", fmt.Errorf("commit timed out, outcome unknown: %w", err)
 		}
 		return "", fmt.Errorf("commit failed: %w", err)
 	}
@@ -180,10 +180,9 @@ func (c *Committer) snapshotTo(ctx context.Context, path string) ([]byte, error)
 }
 
 func (c *Committer) snapshotFile(ctx context.Context, path string) ([]byte, error) {
-	bin := c.bin()
-	out, err := exec.CommandContext(ctx, bin, "list", "ruleset").Output()
+	out, err := c.list(ctx, "ruleset")
 	if err != nil {
-		return nil, fmt.Errorf("%s list ruleset: %w", bin, exitDetail(err))
+		return nil, err
 	}
 
 	host, _ := os.Hostname()
@@ -196,6 +195,16 @@ func (c *Committer) snapshotFile(ctx context.Context, path string) ([]byte, erro
 		return nil, fmt.Errorf("write snapshot %s: %w", path, err)
 	}
 	return body, nil
+}
+
+// list returns the output of `nft list <what>`.
+func (c *Committer) list(ctx context.Context, what ...string) ([]byte, error) {
+	args := append([]string{"list"}, what...)
+	out, err := exec.CommandContext(ctx, c.bin(), args...).Output()
+	if err != nil {
+		return nil, fmt.Errorf("%s %s: %w", c.bin(), strings.Join(args, " "), exitDetail(err))
+	}
+	return out, nil
 }
 
 // writeFileAtomic writes data to path with mode 0600 via a temp file and
@@ -250,15 +259,23 @@ func (c *Committer) Restore(ctx context.Context, path string) error {
 
 // restoreScript is Restore for a script already in memory.
 func (c *Committer) restoreScript(ctx context.Context, body []byte) error {
-	script := append([]byte("flush ruleset\n"), body...)
-
-	if err := c.runStdin(ctx, script, "-c", "-f", "-"); err != nil {
-		return fmt.Errorf("restore dry-run failed: %w", err)
-	}
-	if err := c.runStdin(ctx, script, "-f", "-"); err != nil {
-		return fmt.Errorf("restore failed: %w", err)
+	if err := c.applyScript(ctx, withFlush(body)); err != nil {
+		return fmt.Errorf("restore: %w", err)
 	}
 	return nil
+}
+
+// checkScript dry-runs script.
+func (c *Committer) checkScript(ctx context.Context, script []byte) error {
+	return c.runStdin(ctx, script, "-c", "-f", "-")
+}
+
+// applyScript dry-runs script, then applies it as one transaction.
+func (c *Committer) applyScript(ctx context.Context, script []byte) error {
+	if err := c.checkScript(ctx, script); err != nil {
+		return fmt.Errorf("dry-run failed: %w", err)
+	}
+	return c.runStdin(ctx, script, "-f", "-")
 }
 
 // bin returns the resolved nft binary path. Empty NFTPath means

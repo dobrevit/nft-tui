@@ -21,9 +21,15 @@ a staged-edits workflow: typed edits accumulate locally, dry-run via
 commit atomically via
 .BR "nft \-f" ,
 and every commit is archived to an audit log.
-Snapshot and restore are guarded by a 60-second dead-man's switch:
+Commits and restores are guarded by a 60-second dead-man's switch:
 if the operator doesn't confirm within the window, the previous
-ruleset is automatically rolled back.
+rules are put back automatically. After a commit only the tables it
+touched are rolled back. If the current rules could not be put back
+(for example because they include iptables-nft rules that
+.BR nft (8)
+can't read back),
+.B nft-tui
+says so before changing anything.
 
 .B nft-tui
 talks to the kernel directly over netlink via the
@@ -256,6 +262,9 @@ Dry-run via
 Commit via
 .BR "nft \-f"
 (requires a passing dry-run).
+Then press
+.B Y
+within 60 seconds to keep the change; otherwise it is rolled back.
 .TP
 \fBu\fR / \fBU\fR
 Unstage last / unstage all.
@@ -316,12 +325,12 @@ Per-commit archive: the exact nft script applied. Pastes cleanly
 into Ansible or a config-management repo.
 .TP
 .B $XDG_STATE_HOME/nft-tui/rollback-YYYYMMDD-HHMMSS.NNN.nft
-Auto-captured rollback snapshot taken immediately before a
+Snapshot of the whole ruleset, taken immediately before a commit or a
 .B :r
-restore is applied. The dead-man's switch restores the same content from
-memory; the file is there for manual recovery. If nft-tui exits, loses
+restore is applied. The dead-man's switch works from memory; the file is
+there for manual recovery. If nft-tui exits, loses
 its terminal, or receives SIGHUP, SIGINT, SIGQUIT or SIGTERM before the
-restore is confirmed, it rolls back first. SIGKILL cannot be caught: in
+change is confirmed, it rolls back first. SIGKILL cannot be caught: in
 that case apply this file by hand, after
 .BR "nft flush ruleset" .
 

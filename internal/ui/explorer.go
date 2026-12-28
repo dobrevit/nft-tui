@@ -106,12 +106,16 @@ type Explorer struct {
 	monitorSort   sortMetric
 	monitorPaused bool
 
-	// Restore / dead-man's switch state.
+	// Dead-man's switch state (restore and commit).
 	deadmanView *tview.TextView
 	deadman     *deadmanState
-	// activeGuard is the most recent guarded restore. Shutdown reads it
+	// activeGuard is the most recent guarded change. Shutdown reads it
 	// from other goroutines, hence atomic.
 	activeGuard atomic.Pointer[nft.Guard]
+	// notice is how the last guarded change ended. It holds the status
+	// bar until the next key press: refreshes would wipe it at once, and
+	// a rollback may well happen while the operator is away.
+	notice string
 
 	// sparkBuffers is the per-rule ring buffer of pps samples used by
 	// the monitor sparkline. Keyed by ruleKey; trimmed to sparkSamples
@@ -414,6 +418,10 @@ func (e *Explorer) refreshHeader() {
 }
 
 func (e *Explorer) refreshStatusBar(fetched time.Time) {
+	if e.notice != "" {
+		e.setStatus(e.notice)
+		return
+	}
 	drift := ""
 	if e.kernelDrift {
 		drift = "  [yellow]auto-rebuild failed — press R to retry[-]"
@@ -592,6 +600,7 @@ func (e *Explorer) handleKey(ev *tcell.EventKey) *tcell.EventKey {
 	if name, _ := e.pages.GetFrontPage(); name != "main" {
 		return ev
 	}
+	e.notice = ""
 
 	if ev.Key() == tcell.KeyTab {
 		if e.app.GetFocus() == e.tree {
@@ -845,6 +854,11 @@ func (e *Explorer) showTable(t *model.Table) {
 	fmt.Fprintf(&b, "chains:     %d\n", len(t.Chains))
 	fmt.Fprintf(&b, "sets:       %d\n", len(t.Sets))
 	fmt.Fprintf(&b, "flowtables: %d\n", len(t.FlowTables))
+	for _, f := range t.FlowTables {
+		fmt.Fprintf(&b, "  • %-20s hook=%s prio=%d devices=%s\n",
+			esc(f.Name), f.Hook, f.Priority, esc(strings.Join(f.Devices, ",")))
+	}
+	b.WriteByte('\n')
 	for _, c := range t.Chains {
 		if c.IsBase {
 			fmt.Fprintf(&b, "  • %-20s base   %s/%s prio=%d policy=%s\n",

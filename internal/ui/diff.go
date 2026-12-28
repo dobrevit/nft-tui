@@ -283,72 +283,122 @@ func (e *Explorer) commitStaged() {
 			"[yellow]press F3 first — commit requires a passing dry-run[-]")
 		return
 	}
-	e.commitConfirm.SetText(fmt.Sprintf(
-		"Apply %d staged change(s)?\n\nThis runs `nft -f` against the kernel.\nThe diff above is what will be applied.",
-		e.staged.Len()))
+	e.askCommit(fmt.Sprintf(
+		"Apply %d staged change(s)?\n\nThis runs `nft -f` against the kernel. "+
+			"You then have %.0f seconds to confirm that you still have access, or it is rolled back.",
+		e.staged.Len(), deadmanWindow.Seconds()), commitApply, commitCancel)
+}
+
+// Buttons of the commit modal.
+const (
+	commitApply     = "Apply"
+	commitUnguarded = "Apply without rollback"
+	commitCancel    = "Cancel"
+)
+
+// askCommit opens the commit modal; the first button has the focus.
+func (e *Explorer) askCommit(text string, buttons ...string) {
+	e.commitConfirm.ClearButtons().AddButtons(buttons).SetText(text).SetFocus(0)
 	e.pages.ShowPage("confirm-commit")
 	e.app.SetFocus(e.commitConfirm)
 }
 
-// applyCommit runs the actual nft -f via Committer.Commit. Called
-// from the confirmation modal's Apply branch. Runs the nft invocation
-// in a goroutine so the UI stays responsive during apply.
+// applyCommit commits the staged ops behind a dead-man's switch. Called
+// from the confirmation modal's Apply branch.
 func (e *Explorer) applyCommit() {
 	ops := e.staged.Ops()
-	e.diffStatus.SetText("[gray]committing…[-]")
-
 	slog.Info("commit starting", "ops", len(ops))
+	e.deadman = &deadmanState{
+		commitOps:    len(ops),
+		rollbackPath: e.committer.RollbackPath(),
+	}
+	e.runGuard(e.committer.GuardedCommit(ops, e.deadman.rollbackPath, deadmanWindow))
+}
+
+// applyUnguarded commits with no way back, for rulesets that can't be
+// put back automatically. Only on explicit request.
+func (e *Explorer) applyUnguarded() {
+	ops := e.staged.Ops()
+	slog.Warn("commit starting without rollback", "ops", len(ops))
+	e.deadman = &deadmanState{phase: dmApply, commitOps: len(ops)}
+	e.showDeadman()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
-		auditPath, err := e.committer.Commit(ctx, ops)
-		e.app.QueueUpdateDraw(func() {
-			// An audit problem is not a commit problem: the kernel has
-			// the changes, and offering them again would apply them twice.
-			var auditErr *nft.AuditError
-			if errors.As(err, &auditErr) {
-				slog.Error("commit applied but not recorded", "ops", len(ops), "err", err.Error())
-				err = nil
-			}
-			if err != nil {
-				slog.Error("commit failed", "ops", len(ops), "err", err.Error())
-				e.dryRun = dryRunFail
-				e.dryRunErr = "commit failed: " + err.Error()
-				e.refreshDryRunStatus()
-				return
-			}
-			n := e.staged.Len()
-			slog.Info("commit applied", "ops", n, "audit", auditPath)
-			e.staged.Clear()
-			e.dryRun = dryRunNotRun
-			// Pull a fresh snapshot so the explorer reflects the new
-			// state and the rule index includes any newly-assigned
-			// handles.
-			e.FullRebuild()
-			e.closeDiff()
-			msg := fmt.Sprintf("[green]committed %d change(s)[-]", n)
-			if auditPath != "" {
-				msg += "  audit: " + esc(auditPath)
-			}
-			if auditErr != nil {
-				msg += "  [red]" + esc(auditErr.Error()) + "[-]"
-			}
-			e.setStatus(msg)
-		})
+		path, err := e.committer.Commit(ctx, ops)
+		r := nft.GuardResult{Outcome: nft.GuardConfirmed, AuditPath: path}
+		if err != nil && !errors.As(err, new(*nft.AuditError)) {
+			r.Outcome = nft.GuardAborted
+		}
+		if r.Outcome == nft.GuardConfirmed {
+			r.AuditErr = err
+		} else {
+			r.Err = err
+		}
+		e.app.QueueUpdateDraw(func() { e.finishCommit(r) })
 	}()
 }
 
-// buildCommitConfirm constructs the tview.Modal that gates F2. The
-// SetText is updated each time commitStaged opens it so the operator
-// sees the actual change count.
+// finishCommit shows how a commit ended.
+func (e *Explorer) finishCommit(r nft.GuardResult) {
+	n := e.deadman.commitOps
+	audit := ""
+	if r.AuditPath != "" {
+		audit = "  audit: " + esc(r.AuditPath)
+	}
+	if r.AuditErr != nil {
+		audit += "  [red]" + esc(r.AuditErr.Error()) + "[-]"
+	}
+
+	msg := ""
+	switch r.Outcome {
+	case nft.GuardConfirmed:
+		slog.Info("commit applied", "ops", n, "audit", r.AuditPath)
+		msg = fmt.Sprintf("[green]committed %d change(s)[-]", n) + audit
+	case nft.GuardCancelled:
+		msg = fmt.Sprintf("[yellow]rolled back %d change(s)[-]", n) + audit
+	case nft.GuardExpired:
+		msg = fmt.Sprintf("[yellow]not confirmed in time — rolled back %d change(s)[-]", n) + audit
+	case nft.GuardRollbackFailed:
+	default:
+		slog.Error("commit failed", "ops", n, "err", r.Err.Error())
+		if r.RolledBack {
+			msg = "[red]commit failed and was rolled back: " + esc(r.Err.Error()) + "[-]"
+			break
+		}
+		// Nothing happened: leave the changes staged for another try.
+		e.closeDeadman("")
+		e.app.SetFocus(e.diffSummary)
+		if errors.Is(r.Err, nft.ErrNoRollback) {
+			// nft's first message says why; what follows is an excerpt
+			// of a script the operator didn't write.
+			why := strings.SplitN(r.Err.Error(), "\n", 3)
+			e.askCommit("No automatic rollback for this commit: "+
+				escLines(truncate(strings.Join(why[:min(2, len(why))], "\n"), 250))+
+				"\n\nIf it cuts off your access, nothing will undo it.",
+				commitCancel, commitUnguarded)
+			return
+		}
+		e.dryRun = dryRunFail
+		e.dryRunErr = "commit failed: " + r.Err.Error()
+		e.refreshDryRunStatus()
+		return
+	}
+	e.rulesetReplaced(r, msg)
+}
+
+// buildCommitConfirm constructs the tview.Modal that gates F2; askCommit
+// fills it in.
 func (e *Explorer) buildCommitConfirm() tview.Primitive {
 	e.commitConfirm = tview.NewModal().
-		AddButtons([]string{"Apply", "Cancel"}).
 		SetDoneFunc(func(_ int, label string) {
 			e.pages.HidePage("confirm-commit")
-			if label == "Apply" {
+			switch label {
+			case commitApply:
 				e.applyCommit()
-			} else {
+			case commitUnguarded:
+				e.applyUnguarded()
+			default:
 				e.app.SetFocus(e.diffSummary)
 			}
 		})

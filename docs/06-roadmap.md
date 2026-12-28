@@ -137,7 +137,7 @@ The Phase 1 risk register, with notes on how each one played out:
 |-------------------------------------------------|--------------------------------------------------------------------------|
 | `nft -j` schema changes between versions        | N/A — switched to netlink in Phase 2; no JSON dependency                 |
 | Polling `nft -j` is expensive on huge rulesets  | Netlink + monitor events + 2 s default. 50k-rule scan benchmarks at ~2 ms |
-| Bad commit locks user out over SSH              | Phase 5.2 dead-man's switch fires after 60 s if not confirmed             |
+| Bad commit locks user out over SSH              | Dead-man's switch fires after 60 s if not confirmed: restores since Phase 5.2, commits since v1.1 |
 | Form editor can't represent every nft feature   | Form covers common cases; F8 raw mode always available; unknown verbatim |
 | `tview` API churn                               | Pinned in `go.mod`; vendor on release if churn becomes a problem          |
 
