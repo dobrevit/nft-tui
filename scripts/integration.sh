@@ -16,7 +16,8 @@ cd "$(dirname "$0")/../internal/nft"
 flags=-n
 [ "$(id -u)" -eq 0 ] || flags=-rn
 
-mapfile -t tests < <("$bin" -test.list Integration | grep '^Test')
+# Even to list its tests, the binary has to be outside the host's namespace.
+mapfile -t tests < <(unshare "$flags" "$bin" -test.list Integration | grep '^Test')
 [ "${#tests[@]}" -gt 0 ] || { echo "no integration tests in $bin" >&2; exit 1; }
 
 logs=$(mktemp -d)
