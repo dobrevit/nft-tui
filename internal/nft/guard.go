@@ -35,8 +35,10 @@ type Guard struct {
 	check   func(ctx context.Context, script []byte) error
 	revert  func(ctx context.Context, script []byte) error
 	audit   func(AuditEntry) error
-	window  time.Duration
-	retry   time.Duration
+	// kept is called when the change has been confirmed, if set.
+	kept   func()
+	window time.Duration
+	retry  time.Duration
 
 	confirm     chan struct{}
 	cancel      chan struct{}
@@ -77,6 +79,8 @@ type GuardResult struct {
 	// AuditErr what went wrong recording it. Neither affects Outcome.
 	AuditPath string
 	AuditErr  error
+	// NoUndo is why a confirmed commit can't be undone later, if so.
+	NoUndo error
 }
 
 // ErrNoRollback means a change was not attempted because the current
@@ -109,7 +113,7 @@ func (c *Committer) GuardedRestore(source, rollbackPath string, window time.Dura
 			if err := c.restoreScript(ctx, script); err != nil {
 				return err
 			}
-			g.record("restore", source)
+			g.record(AuditEntry{Action: "restore", File: source, Saved: filepath.Base(rollbackPath)})
 			return nil
 		})
 	}()
@@ -120,13 +124,30 @@ func (c *Committer) GuardedRestore(source, rollbackPath string, window time.Dura
 // the whole ruleset, for manual recovery, but the rollback replaces only
 // the tables ops touch: other programs keep changing theirs while the
 // countdown runs, and may own tables we aren't allowed to recreate.
+//
+// Once confirmed, what it takes to undo it is recorded.
 func (c *Committer) GuardedCommit(ops []staged.Op, rollbackPath string, window time.Duration) *Guard {
+	return c.GuardedUndo(ops, "", rollbackPath, window)
+}
+
+// GuardedUndo is GuardedCommit for ops that undo another commit, the one
+// whose script is called undoes.
+func (c *Committer) GuardedUndo(ops []staged.Op, undoes, rollbackPath string, window time.Duration) *Guard {
 	g := c.newGuard(window)
+	var rec *recorder
 	g.capture = func(ctx context.Context, path string) ([]byte, error) {
-		return c.captureFor(ctx, ops, path)
+		script, err := c.captureFor(ctx, ops, path)
+		if err == nil {
+			rec = c.newRecorder(ctx, ops)
+		}
+		return script, err
 	}
-	go g.run(rollbackPath, func(ctx context.Context) error {
-		path, err := c.Commit(ctx, ops)
+	g.kept = func() { g.result.NoUndo = rec.save(filepath.Base(g.result.AuditPath)) }
+	change := func(ctx context.Context) error {
+		path, err := c.commit(ctx, ops, AuditEntry{Saved: filepath.Base(rollbackPath), Undoes: undoes})
+		if err == nil || errors.As(err, new(*AuditError)) {
+			rec.committed()
+		}
 		g.result.AuditPath = path
 		// An audit problem is not a commit problem: the change is live
 		// and needs the countdown like any other.
@@ -137,7 +158,8 @@ func (c *Committer) GuardedCommit(ops []staged.Op, rollbackPath string, window t
 			return nil
 		}
 		return err
-	})
+	}
+	go g.run(rollbackPath, change)
 	return g
 }
 
@@ -188,7 +210,9 @@ type tableRef struct {
 // further statements that act on anything.
 func touchedTables(ops []staged.Op) (tables []tableRef, ok bool) {
 	for _, op := range ops {
-		if strings.ContainsAny(freeText(op), ";\n") {
+		// A string can't end early: nft has no way to escape a quote.
+		text := freeText(op)
+		if strings.Contains(text, "\n") || strings.ContainsAny(quoted.ReplaceAllString(text, ""), `;"`) {
 			return nil, false
 		}
 		family, name, _ := op.Target()
@@ -208,12 +232,12 @@ func freeText(op staged.Op) string {
 		var b strings.Builder
 		for i := range op.Moves {
 			m := &op.Moves[i]
-			b.WriteString(m.Body + " " + m.Comment + " ")
+			b.WriteString(m.Body + ` "` + strings.ReplaceAll(m.Comment, `"`, "'") + `" `)
 		}
 		return b.String()
 	case *staged.CreateTable, *staged.DeleteTable, *staged.FlushTable,
 		*staged.CreateChain, *staged.DeleteChain, *staged.FlushChain, *staged.SetPolicy,
-		*staged.CreateSet, *staged.DeleteSet, *staged.FlushSet:
+		*staged.CreateSet, *staged.DeleteSet, *staged.FlushSet, *staged.Recreate:
 		return ""
 	}
 	return op.NFT()
@@ -321,6 +345,9 @@ func (g *Guard) run(rollbackPath string, change func(context.Context) error) {
 	select {
 	case <-g.confirm:
 		slog.Info("ruleset change confirmed", "rollback_retained", rollbackPath)
+		if g.kept != nil {
+			g.kept()
+		}
 		g.settle(GuardConfirmed, nil)
 	case <-g.cancel:
 		slog.Warn("ruleset change cancelled; rolling back")
@@ -348,7 +375,7 @@ func (g *Guard) rollback(undo []byte, path string, outcome GuardOutcome, cause e
 		err = g.revert(ctx, undo)
 		stop()
 		if err == nil {
-			g.record("rollback", path)
+			g.record(AuditEntry{Action: "rollback", File: path})
 			g.result.RolledBack = true
 			g.settle(outcome, cause)
 			return
@@ -358,9 +385,9 @@ func (g *Guard) rollback(undo []byte, path string, outcome GuardOutcome, cause e
 	g.settle(GuardRollbackFailed, err)
 }
 
-func (g *Guard) record(action, file string) {
-	if err := g.audit(AuditEntry{Action: action, File: file}); err != nil {
-		slog.Error("audit log write failed", "action", action, "err", err.Error())
+func (g *Guard) record(e AuditEntry) {
+	if err := g.audit(e); err != nil {
+		slog.Error("audit log write failed", "action", e.Action, "err", err.Error())
 	}
 }
 

@@ -50,7 +50,7 @@ test:
 # any actual privilege escalation.
 integration:
 	go test -tags=integration -c -o nft-integration ./internal/nft
-	unshare -rn ./nft-integration -test.v -test.run=Integration
+	./scripts/integration.sh ./nft-integration
 
 vet:
 	go vet ./...

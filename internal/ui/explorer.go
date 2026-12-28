@@ -167,6 +167,13 @@ type Explorer struct {
 	currentChain *model.Chain
 	// currentSet is the same for sets. At most one of the two is set.
 	currentSet *model.Set
+	// History page.
+	historyTable  *tview.Table
+	historyScript *tview.TextView
+	historyHint   *tview.TextView
+	history       []nft.HistoryEntry
+	stagedUndo    stagedUndo
+
 	// copied is the rule that putRule inserts, without counter values.
 	copied *model.Rule
 	// currentTable is set if a table itself is selected.
@@ -580,6 +587,7 @@ func (e *Explorer) build() {
 		AddPage("elements", e.buildElementPage(), true, false).
 		AddPage("new-kind", newKind, false, false).
 		AddPage("new", newForm, true, false).
+		AddPage("history", e.buildHistoryPage(), true, false).
 		AddPage("diff", e.buildDiffPage(), true, false).
 		AddPage("monitor", e.buildMonitorPage(), true, false).
 		AddPage("deadman", e.buildDeadmanPage(), true, false).
@@ -807,6 +815,14 @@ func (e *Explorer) handleKey(ev *tcell.EventKey) *tcell.EventKey {
 		return nil
 	case 'P':
 		e.togglePolicy()
+		return nil
+	case 'Z':
+		e.undoLast()
+		return nil
+	case 'H':
+		if e.loadHistory() {
+			e.openHistory(0)
+		}
 		return nil
 	case 'D':
 		e.openDiff()

@@ -455,21 +455,8 @@ func (e *Explorer) copyRule(r *model.Rule) {
 	c := *r
 	c.Counter = model.Counter{Present: r.Counter.Present}
 	c.NFT, c.Comment = ruleText(r)
-	c.NFT = resetCounters(c.NFT)
+	c.NFT = nft.WithoutCounts(c.NFT)
 	e.copied = &c
-}
-
-// resetCounters removes the values from the counters in a rule's body.
-func resetCounters(body string) string {
-	words := nft.Words(body)
-	var out []string
-	for i := 0; i < len(words); i++ {
-		out = append(out, words[i])
-		if words[i] == "counter" && i+4 < len(words) && words[i+1] == "packets" && words[i+3] == "bytes" {
-			i += 4
-		}
-	}
-	return strings.Join(out, " ")
 }
 
 // putRule opens the editor with the rule copied last, to go after the

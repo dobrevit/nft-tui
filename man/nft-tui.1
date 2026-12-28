@@ -304,6 +304,18 @@ Stage a delete of the selected element and move to the next one.
 .PP
 Sets that are part of a rule are changed by editing the rule.
 
+.SS Undo and history
+.TP
+.B Z
+Undo the last commit: stage the opposite changes and open the diff page.
+Requires \-write. What other programs changed in the meantime stays; if they
+changed the same things, the undo is refused.
+.TP
+.B H
+Show the history of commits.
+.B Enter
+undoes the selected one. To redo a commit, undo its undo.
+
 .SS Tables, chains, sets and maps
 These keys act on what is selected in the tree and require \-write.
 .TP
@@ -392,11 +404,16 @@ in the source tree).
 Append-only audit log. One header per operation:
 timestamp, UID, username, invoking user when run through
 .BR sudo (8),
-action (commit / restore / rollback), op count, archived filename.
+action (commit / restore / rollback), op count, archived filename,
+the file with the ruleset from before (saved=) and, for an undo, the
+archive of the commit it undoes (undoes=).
 .TP
 .B $XDG_STATE_HOME/nft-tui/audit-YYYYMMDD-HHMMSS.NNN.nft
 Per-commit archive: the exact nft script applied. Pastes cleanly
 into Ansible or a config-management repo.
+.TP
+.B $XDG_STATE_HOME/nft-tui/audit-YYYYMMDD-HHMMSS.NNN.undo.json
+What it takes to undo that commit.
 .TP
 .B $XDG_STATE_HOME/nft-tui/rollback-YYYYMMDD-HHMMSS.NNN.nft
 Snapshot of the whole ruleset, taken immediately before a commit or a

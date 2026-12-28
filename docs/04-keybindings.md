@@ -19,6 +19,8 @@ in `man nft-tui`.
 | `R`       | Full reload                                  |
 | `m`       | Live monitor                                 |
 | `D`       | Diff / commit page                           |
+| `Z`       | Undo the last commit                         |
+| `H`       | History of commits                           |
 | `c`       | Cycle rule-list column preset                |
 
 ## Tree (left pane)
@@ -111,6 +113,25 @@ the rule.
 |           | enabled only after a passing F3), then confirm      |
 |           | within 60 seconds — see dead-man's switch below     |
 | `Esc`     | Back to the explorer                                |
+
+## Undo and history
+
+`Z` stages the opposite of what the last commit did and opens the diff page:
+review, `F3`, `F2` and confirm as for any commit. Press `Z` again afterwards to
+undo the commit before that. `H` lists all commits; `Enter` undoes the selected
+one. To redo a commit, undo its undo there.
+
+Only what the commit did is taken back. Changes that other programs made since,
+such as bans added to a set, stay; but if they changed the very rules, elements
+or chains in question, the undo is refused and says why.
+
+- Rules take their current counter values with them. Quotas, rate limits and
+  the timeouts of elements start over.
+- Undoing the creation of a set deletes it with all elements it has by then.
+- A base chain that is recreated runs after others with the same priority.
+- Undoing a restore (`:r`) puts back the whole ruleset from before it, and asks
+  first. The same file is there for commits that can't be undone.
+- Commits made before v1.1 can't be undone.
 
 ## Live monitor
 

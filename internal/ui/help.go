@@ -47,6 +47,9 @@ const helpText = `[::b]nft-tui — keybindings[::-]
     P         switch a base chain's policy (accept / drop)
     D         open the staged-changes / diff page
 
+    Z         undo the last commit (stages the opposite changes)
+    H         history of commits; Enter there undoes one
+
   [yellow]Diff page[-]
     F3        dry-run via nft -c -f
     F2        commit via nft -f (after F3 passes); then Y within
