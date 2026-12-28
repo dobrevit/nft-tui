@@ -193,6 +193,10 @@ type Set struct {
 	// Such maps are consulted with `<lhs> vmap …`; other maps use `map`.
 	ValueIsVerdict bool
 
+	// Anonymous sets are part of a rule (`tcp dport { 22, 80 }`) and
+	// can't be changed on their own.
+	Anonymous bool
+
 	Flags    SetFlags
 	Timeout  time.Duration
 	Elements []SetElement
@@ -217,11 +221,45 @@ type SetElement struct {
 	// IntervalEnd is true when this element is the sentinel upper bound of
 	// an interval-set entry (the lower bound is the previous element).
 	IntervalEnd bool
+	// Timeout is the element's own timeout, zero if it has the set's.
+	Timeout time.Duration
 	// TimeoutLeft is the remaining lifetime of a dynamic-set element; zero
 	// if the set has no timeout or the element is permanent.
 	TimeoutLeft time.Duration
 	Counter     Counter
 	Comment     string
+}
+
+// NFT returns the element as it would be written in `add element`. The
+// remaining lifetime is left out, so adding it restarts its timeout.
+func (el *SetElement) NFT() string {
+	var b strings.Builder
+	b.WriteString(el.Key)
+	if el.Timeout > 0 {
+		b.WriteString(" timeout " + FormatDuration(el.Timeout))
+	}
+	if el.Comment != "" {
+		b.WriteString(` comment "` + strings.ReplaceAll(el.Comment, `"`, "'") + `"`)
+	}
+	if el.Value != "" {
+		b.WriteString(" : " + el.Value)
+	}
+	return b.String()
+}
+
+// FormatDuration formats d the way nft does: 1h30m, 1d, 500ms.
+func FormatDuration(d time.Duration) string {
+	var b strings.Builder
+	for _, u := range []struct {
+		d time.Duration
+		s string
+	}{{24 * time.Hour, "d"}, {time.Hour, "h"}, {time.Minute, "m"}, {time.Second, "s"}, {time.Millisecond, "ms"}} {
+		if n := d / u.d; n > 0 {
+			fmt.Fprintf(&b, "%d%s", n, u.s)
+			d -= n * u.d
+		}
+	}
+	return b.String()
 }
 
 type FlowTable struct {

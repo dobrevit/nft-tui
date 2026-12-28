@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/google/nftables"
@@ -27,6 +28,9 @@ import (
 // kernel can compare them bytewise). Addresses and ports are always in
 // network order.
 func formatSetElement(keyType string, key []byte, order binary.ByteOrder) string {
+	if strings.Contains(keyType, " . ") {
+		return formatConcat(keyType, key, key, order)
+	}
 	switch keyType {
 	case "ipv4_addr":
 		if len(key) == 4 {
@@ -59,15 +63,96 @@ func formatSetElement(keyType string, key []byte, order binary.ByteOrder) string
 			return fmt.Sprintf("%d", order.Uint32(key))
 		}
 	case "ct_state":
+		// A list of states would read as several elements.
 		if len(key) == 4 {
-			return formatCTState(order.Uint32(key))
+			if st := formatCTState(order.Uint32(key)); !strings.Contains(st, ",") {
+				return st
+			}
 		}
 	case "ifname":
 		if len(key) == 16 {
 			return formatIfname(key)
 		}
+	case "icmp_type", "icmpv6_type":
+		// By number: nft accepts that, and it leaves no doubt.
+		if len(key) == 1 {
+			return strconv.Itoa(int(key[0]))
+		}
 	}
 	return "<" + filterIdent(strings.ToLower(keyType)) + ":" + formatBytesHex(key) + ">"
+}
+
+// typeSizes are the sizes of the types formatSetElement knows.
+var typeSizes = map[string]int{
+	"ipv4_addr": 4, "ipv6_addr": 16, "inet_service": 2, "inet_proto": 1, "ether_addr": 6,
+	"mark": 4, "uid": 4, "gid": 4, "ct_state": 4, "ifname": 16, "icmp_type": 1, "icmpv6_type": 1,
+}
+
+// formatConcat renders a key of several fields (`10.0.0.0/8 . 22-25`),
+// each padded to four bytes. lo and hi are the ends of its range.
+func formatConcat(keyType string, lo, hi []byte, order binary.ByteOrder) string {
+	var parts []string
+	unknown := "<concat:" + formatBytesHex(lo) + ">"
+	if len(hi) != len(lo) {
+		return unknown
+	}
+	for _, t := range strings.Split(keyType, " . ") {
+		size, padded := typeSizes[t], (typeSizes[t]+3)/4*4
+		if size == 0 || len(lo) < padded {
+			return unknown
+		}
+		parts = append(parts, formatRange(t, lo[:size], hi[:size], order))
+		lo, hi = lo[padded:], hi[padded:]
+	}
+	if len(lo) > 0 {
+		return unknown
+	}
+	return strings.Join(parts, " . ")
+}
+
+// formatRange renders the keys from lo to hi, inclusive.
+func formatRange(keyType string, lo, hi []byte, order binary.ByteOrder) string {
+	if strings.Contains(keyType, " . ") {
+		return formatConcat(keyType, lo, hi, order)
+	}
+	if bytes.Equal(lo, hi) {
+		return formatSetElement(keyType, lo, order)
+	}
+	switch keyType {
+	case "ipv4_addr", "ipv6_addr":
+		if bits, ok := prefixLen(lo, hi); ok {
+			return fmt.Sprintf("%s/%d", formatSetElement(keyType, lo, order), bits)
+		}
+	case "ifname":
+		// "eth*" is every name from eth\0\0… to eth\xff\xff….
+		name := bytes.TrimRight(lo, "\x00")
+		if len(hi) == 16 && bytes.HasPrefix(hi, name) && len(bytes.Trim(hi[len(name):], "\xff")) == 0 {
+			return formatIfname(name)
+		}
+		return "<ifname-range:" + formatBytesHex(lo) + ">"
+	}
+	return formatSetElement(keyType, lo, order) + "-" + formatSetElement(keyType, hi, order)
+}
+
+// prefixLen returns n if lo to hi is exactly the network lo/n.
+func prefixLen(lo, hi []byte) (n int, ok bool) {
+	if len(lo) != len(hi) {
+		return 0, false
+	}
+	host := false
+	for i := range lo {
+		for bit := byte(0x80); bit != 0; bit >>= 1 {
+			switch l, h := lo[i]&bit, hi[i]&bit; {
+			case l == h && !host:
+				n++
+			case l == 0 && h != 0:
+				host = true
+			default:
+				return 0, false
+			}
+		}
+	}
+	return n, true
 }
 
 // convertSetElements turns a set's netlink elements into our model.
@@ -78,13 +163,6 @@ func formatSetElement(keyType string, key []byte, order binary.ByteOrder) string
 // everything downstream sees plain `low-high` keys.
 func convertSetElements(s *model.Set, els []nftables.SetElement) []model.SetElement {
 	out := make([]model.SetElement, 0, len(els))
-	if !s.Flags.Interval {
-		for i := range els {
-			out = append(out, convertSetElement(s, &els[i], binary.NativeEndian))
-		}
-		return out
-	}
-
 	sorted := make([]*nftables.SetElement, len(els))
 	for i := range els {
 		sorted[i] = &els[i]
@@ -96,24 +174,30 @@ func convertSetElements(s *model.Set, els []nftables.SetElement) []model.SetElem
 		// Adjacent ranges share a boundary: close before opening.
 		return sorted[i].IntervalEnd && !sorted[j].IntervalEnd
 	})
+	if !s.Flags.Interval {
+		// Hash order changes with every element added, hence sorted too.
+		for _, e := range sorted {
+			out = append(out, convertSetElement(s, e, binary.NativeEndian))
+		}
+		return out
+	}
 	for i, e := range sorted {
 		if e.IntervalEnd {
 			continue // consumed by the start before it
 		}
 		me := convertSetElement(s, e, binary.BigEndian)
-		var last []byte
+		last := e.Key
 		switch {
 		case len(e.KeyEnd) > 0:
 			last = e.KeyEnd // concatenated ranges carry an inclusive end
+		case strings.Contains(s.KeyType, " . "):
 		case i+1 < len(sorted):
 			last = decrement(sorted[i+1].Key)
 		default:
 			// No end element: the range runs to the top of the type.
 			last = bytes.Repeat([]byte{0xff}, len(e.Key))
 		}
-		if !bytes.Equal(last, e.Key) {
-			me.Key += "-" + formatSetElement(s.KeyType, last, binary.BigEndian)
-		}
+		me.Key = formatRange(s.KeyType, e.Key, last, binary.BigEndian)
 		out = append(out, me)
 	}
 	return out
@@ -213,6 +297,12 @@ func convertSetElement(s *model.Set, e *nftables.SetElement, order binary.ByteOr
 		IntervalEnd: e.IntervalEnd,
 		Comment:     model.Printable(e.Comment),
 		TimeoutLeft: e.Expires,
+	}
+	if e.Timeout != s.Timeout {
+		me.Timeout = e.Timeout
+	}
+	if e.Counter != nil {
+		me.Counter = model.Counter{Packets: e.Counter.Packets, Bytes: e.Counter.Bytes, Present: true}
 	}
 	if !s.IsMap {
 		return me

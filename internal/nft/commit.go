@@ -130,7 +130,7 @@ func (e *AuditError) Error() string {
 
 func (e *AuditError) Unwrap() error { return e.Err }
 
-// checkTargets refuses ops whose table or chain name can't be written as
+// checkTargets refuses ops whose table, chain or set name can't be written as
 // a plain nft identifier. The names come from the kernel, where any
 // process with CAP_NET_ADMIN in the namespace can create a chain called
 // `x; flush ruleset`; interpolating that would run the attacker's
@@ -138,7 +138,11 @@ func (e *AuditError) Unwrap() error { return e.Err }
 func checkTargets(ops []staged.Op) error {
 	for _, op := range ops {
 		_, table, chain := op.Target()
-		for _, name := range []string{table, chain} {
+		names := []string{table, chain}
+		if s, ok := op.(staged.SetOp); ok {
+			names = append(names, s.SetName())
+		}
+		for _, name := range names {
 			if name != "" && !model.ValidIdent(name) {
 				return fmt.Errorf("refusing to build an nft script with the name %q: not a valid nft identifier", name)
 			}

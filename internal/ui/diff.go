@@ -123,6 +123,7 @@ func (e *Explorer) openDiff() {
 // closeDiff returns to the main explorer.
 func (e *Explorer) closeDiff() {
 	e.pages.HidePage("diff")
+	e.refreshDetail() // something may have been unstaged
 	e.app.SetFocus(e.tree)
 }
 
@@ -214,6 +215,36 @@ func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 			fmt.Fprintf(&b, "[red]flush[-]    %s %s %s\n",
 				v.Family, esc(v.Table), esc(v.Chain))
 
+		case *staged.AddElements:
+			fmt.Fprintf(&b, "[green]+ add[-]   %s   %d element(s)", esc(v.String()), len(v.Elements))
+			for i, el := range v.Elements {
+				if i == maxShownElements {
+					fmt.Fprintf(&b, "\n      … and %d more", len(v.Elements)-i)
+					break
+				}
+				fmt.Fprintf(&b, "\n      [green]+ %s[-]", esc(el))
+			}
+			b.WriteByte('\n')
+
+		case *staged.DeleteElement, *staged.ReplaceElement:
+			ref := op.(staged.ElementOp)
+			key, value := ref.Element()
+			if value != "" {
+				key += " : " + value
+			}
+			if r, ok := op.(*staged.ReplaceElement); ok {
+				fmt.Fprintf(&b, "[yellow]~ replace[-] %s\n      [red]- %s[-]\n      [green]+ %s[-]",
+					esc(r.String()), esc(key), esc(r.New))
+			} else {
+				family, table, _ := op.Target()
+				fmt.Fprintf(&b, "[red]- delete[-]  %s %s %s\n      [red]- %s[-]",
+					family, esc(table), esc(ref.SetName()), esc(key))
+			}
+			if e.isStale(op) {
+				b.WriteString(staleElementMark)
+			}
+			b.WriteByte('\n')
+
 		default:
 			fmt.Fprintf(&b, "%s\n", escLines(op.Describe()))
 		}
@@ -224,6 +255,38 @@ func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 
 // staleMark flags an op that Committer will refuse to apply.
 const staleMark = "\n      [red]✗ rule changed since you picked it — unstage and redo[-]"
+
+const staleElementMark = "\n      [red]✗ changed or gone since you picked it — unstage and redo[-]"
+
+// maxShownElements limits how much of a long list the summary shows. The
+// script below it has them all.
+const maxShownElements = 10
+
+// isStale reports whether op refers to a rule or element that is not, or
+// no longer, the one the operator picked.
+func (e *Explorer) isStale(op staged.Op) bool {
+	switch v := op.(type) {
+	case staged.RuleOp:
+		_, ok := e.pickedRule(v)
+		return !ok
+	case staged.ElementOp:
+		key, value := v.Element()
+		for _, t := range e.rs.Tables {
+			for _, s := range t.Sets {
+				if setKey(s) != opSetKey(v) {
+					continue
+				}
+				for i := range s.Elements {
+					if s.Elements[i].Key == key {
+						return s.Elements[i].Value != value
+					}
+				}
+			}
+		}
+		return true
+	}
+	return false
+}
 
 // pickedRule returns the text of the rule op refers to. ok is false if
 // that place in the ruleset no longer holds the rule the operator picked.

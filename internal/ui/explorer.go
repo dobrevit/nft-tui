@@ -54,6 +54,7 @@ type Explorer struct {
 	// nodeByChain maps a chain into the TreeView so jumpToChain can find
 	// the corresponding node. Refreshed on every refreshTree call.
 	nodeByChain map[*model.Chain]*tview.TreeNode
+	nodeBySet   map[*model.Set]*tview.TreeNode
 
 	// displayedRules mirrors the rule rows currently in the rules Table
 	// (post-filter), so a selected row index maps unambiguously to a rule
@@ -92,6 +93,18 @@ type Explorer struct {
 	editorTarget editorTarget
 	formFields   *formFields
 
+	// Set page, and the dialog to edit elements.
+	setFlex   *tview.Flex
+	setInfo   *tview.TextView
+	setTable  *tview.Table
+	elements  *elementTable
+	shownSet  string // setKey of the set in setTable
+	elemTitle *tview.TextView
+	elemInput *tview.TextArea
+	elemHint  *tview.TextView
+	elemSet   *model.Set
+	elemOld   *model.SetElement // the one being changed, nil when adding
+
 	// Diff/commit widgets.
 	diffSummary   *tview.TextView
 	diffScript    *tview.TextView
@@ -100,6 +113,7 @@ type Explorer struct {
 	commitConfirm *tview.Modal
 	dryRun        dryRunState
 	dryRunErr     string
+	staleOps      string // which staged ops were stale, see checkStaged
 
 	// Live monitor.
 	monitorTable  *tview.Table
@@ -144,6 +158,8 @@ type Explorer struct {
 	// or nil if the right pane shows a Table/Set/empty info view. Tracked
 	// so the refresh tick can re-render the visible rule table.
 	currentChain *model.Chain
+	// currentSet is the same for sets. At most one of the two is set.
+	currentSet *model.Set
 
 	// kernelDrift is set when a refresh detected a structural change that
 	// the in-place merge couldn't apply. The status bar surfaces it; the
@@ -302,7 +318,7 @@ func (e *Explorer) applyRuleset(rs *model.Ruleset) {
 		}
 	}
 
-	structural := len(newRules) != len(e.ruleIdx)
+	structural := len(newRules) != len(e.ruleIdx) || outline(rs) != outline(e.rs)
 	if !structural {
 		for k, nr := range newRules {
 			// Same place, different rule: someone reloaded or replaced it.
@@ -325,17 +341,83 @@ func (e *Explorer) applyRuleset(rs *model.Ruleset) {
 			old.MergeCountersFrom(nr)
 		}
 	}
+	for i, t := range e.rs.Tables {
+		for j, s := range t.Sets {
+			s.Elements, s.Size = rs.Tables[i].Sets[j].Elements, rs.Tables[i].Sets[j].Size
+		}
+	}
+	e.checkStaged()
 	e.refreshDelta = rs.FetchedAt.Sub(e.rs.FetchedAt)
 	e.rs.FetchedAt = rs.FetchedAt
 	e.recordSparkSamples()
 	e.refreshHeader()
 	e.refreshStatusBar(rs.FetchedAt)
-	if e.currentChain != nil {
-		e.showChain(e.currentChain)
-	}
+	e.refreshDetail()
 	if e.monitorVisible() {
 		e.refreshMonitor()
 	}
+}
+
+// outline describes everything in the tree: which tables, chains and sets
+// there are, in order, but not their rules or elements.
+func outline(rs *model.Ruleset) string {
+	var b strings.Builder
+	for _, t := range rs.Tables {
+		fmt.Fprintf(&b, "%s %q\n", t.Family, t.Name)
+		for _, c := range t.Chains {
+			fmt.Fprintf(&b, "c %q %q %q %d %q %q\n", c.Name, c.Type, c.Hook, c.Priority, c.Policy, c.Device)
+		}
+		for _, s := range t.Sets {
+			fmt.Fprintf(&b, "s %q %q %q %v %v %s %q\n", s.Name, s.KeyType, s.DataType, s.IsMap, s.Flags, s.Timeout, s.Comment)
+		}
+		for _, f := range t.FlowTables {
+			fmt.Fprintf(&b, "f %q %q %d %q\n", f.Name, f.Hook, f.Priority, f.Devices)
+		}
+	}
+	return b.String()
+}
+
+// refreshDetail redraws the chain or set in the right pane.
+func (e *Explorer) refreshDetail() {
+	switch {
+	case e.currentChain != nil:
+		e.showChain(e.currentChain)
+	case e.currentSet != nil:
+		e.showSet(e.currentSet)
+	}
+}
+
+// detailFocus is what to focus in the right pane.
+func (e *Explorer) detailFocus() tview.Primitive {
+	switch {
+	case e.currentChain != nil:
+		return e.rules
+	case e.currentSet != nil:
+		return e.setTable
+	}
+	return e.info
+}
+
+// checkStaged voids a passed dry-run if a staged op refers to a rule or
+// element that is gone, and shows that on the diff page. That page is left
+// alone if nothing changed, or the reason for a failed dry-run would vanish
+// with the next refresh.
+func (e *Explorer) checkStaged() {
+	stale := ""
+	for i, op := range e.staged.Ops() {
+		if e.isStale(op) {
+			stale += fmt.Sprintf("%d ", i)
+		}
+	}
+	void := stale != "" && e.dryRun == dryRunPass
+	if stale == e.staleOps && !void {
+		return
+	}
+	if void {
+		e.dryRun = dryRunNotRun
+	}
+	e.staleOps = stale
+	e.refreshDiff()
 }
 
 // FullRebuild reloads the ruleset from scratch and rebuilds the tree.
@@ -361,59 +443,54 @@ func (e *Explorer) FullRebuild() {
 func (e *Explorer) rebuildPreservingSelection(rs *model.Ruleset) {
 	// Capture the lightweight identity of the currently-shown node
 	// BEFORE we swap the model pointers out from under us.
-	type chainID struct {
+	type nodeID struct {
 		family model.Family
 		table  string
-		chain  string
+		kind   string
+		name   string
 	}
-	var prev *chainID
-	if e.currentChain != nil {
-		prev = &chainID{
-			family: e.currentChain.Table.Family,
-			table:  e.currentChain.Table.Name,
-			chain:  e.currentChain.Name,
-		}
+	var prev *nodeID
+	switch {
+	case e.currentChain != nil:
+		c := e.currentChain
+		prev = &nodeID{c.Table.Family, c.Table.Name, "chain", c.Name}
+	case e.currentSet != nil:
+		s := e.currentSet
+		prev = &nodeID{s.Table.Family, s.Table.Name, "set", s.Name}
 	}
 
 	e.rs = rs
-	e.currentChain = nil
+	e.currentChain, e.currentSet = nil, nil
 	e.kernelDrift = false
 	e.indexRules()
 	e.refreshHeader()
 	e.refreshTree()
-	if e.staged.Len() > 0 {
-		// Some of it may refer to rules that are gone.
-		for _, op := range e.staged.Ops() {
-			if ref, ok := op.(staged.RuleOp); ok {
-				if _, ok := e.pickedRule(ref); !ok {
-					e.dryRun = dryRunNotRun
-				}
-			}
-		}
-		e.refreshDiff()
-	}
+	e.checkStaged()
 
-	// Try to re-locate the previously-viewed chain in the new tree.
+	// Try to re-locate the previously-viewed chain or set in the new tree.
 	if prev != nil {
 		for _, t := range rs.Tables {
 			if t.Family != prev.family || t.Name != prev.table {
 				continue
 			}
 			for _, c := range t.Chains {
-				if c.Name != prev.chain {
-					continue
+				if prev.kind == "chain" && c.Name == prev.name {
+					e.tree.SetCurrentNode(e.nodeByChain[c])
+					return
 				}
-				if node, ok := e.nodeByChain[c]; ok {
-					e.tree.SetCurrentNode(node)
+			}
+			for _, s := range t.Sets {
+				if prev.kind == "set" && s.Name == prev.name {
+					e.tree.SetCurrentNode(e.nodeBySet[s])
+					return
 				}
-				return
 			}
 		}
-		// Previously-viewed chain is gone (deleted externally).
+		// What was shown is gone (deleted externally).
 		e.detail.SwitchToPage("info")
 		e.info.SetText(fmt.Sprintf(
-			"[yellow]The chain %s %s › %s was removed externally.[-]",
-			prev.family, esc(prev.table), esc(prev.chain)))
+			"[yellow]The %s %s %s › %s was removed externally.[-]",
+			prev.kind, prev.family, esc(prev.table), esc(prev.name)))
 		e.refreshStatusBar(rs.FetchedAt)
 		return
 	}
@@ -477,6 +554,7 @@ func (e *Explorer) build() {
 		AddPage("search", e.buildSearchPage(), true, false).
 		AddPage("help", e.buildHelpPage(), true, false).
 		AddPage("editor", e.buildEditorPage(), true, false).
+		AddPage("elements", e.buildElementPage(), true, false).
 		AddPage("diff", e.buildDiffPage(), true, false).
 		AddPage("monitor", e.buildMonitorPage(), true, false).
 		AddPage("deadman", e.buildDeadmanPage(), true, false).
@@ -511,6 +589,7 @@ func (e *Explorer) buildTree() {
 // is preserved so its place in the layout is stable.
 func (e *Explorer) refreshTree() {
 	e.nodeByChain = make(map[*model.Chain]*tview.TreeNode)
+	e.nodeBySet = make(map[*model.Set]*tview.TreeNode)
 	rootNode := tview.NewTreeNode(fmt.Sprintf("Ruleset (%d tables)", len(e.rs.Tables))).
 		SetColor(tcell.ColorYellow).
 		SetSelectable(false)
@@ -551,9 +630,7 @@ func (e *Explorer) buildTableNode(t *model.Table) *tview.TreeNode {
 			SetSelectable(false).
 			SetColor(tcell.ColorGray)
 		for _, s := range plainSets {
-			group.AddChild(tview.NewTreeNode(
-				esc(fmt.Sprintf("%s : %s", s.Name, s.KeyType)),
-			).SetReference(s).SetSelectable(true))
+			group.AddChild(e.buildSetNode(s, fmt.Sprintf("%s : %s", s.Name, s.KeyType)))
 		}
 		tnode.AddChild(group)
 	}
@@ -562,13 +639,17 @@ func (e *Explorer) buildTableNode(t *model.Table) *tview.TreeNode {
 			SetSelectable(false).
 			SetColor(tcell.ColorGray)
 		for _, s := range maps {
-			group.AddChild(tview.NewTreeNode(
-				esc(fmt.Sprintf("%s : %s → %s", s.Name, s.KeyType, s.DataType)),
-			).SetReference(s).SetSelectable(true))
+			group.AddChild(e.buildSetNode(s, fmt.Sprintf("%s : %s → %s", s.Name, s.KeyType, s.DataType)))
 		}
 		tnode.AddChild(group)
 	}
 	return tnode
+}
+
+func (e *Explorer) buildSetNode(s *model.Set, label string) *tview.TreeNode {
+	node := tview.NewTreeNode(esc(label)).SetReference(s).SetSelectable(true)
+	e.nodeBySet[s] = node
+	return node
 }
 
 func (e *Explorer) buildDetail() {
@@ -589,6 +670,7 @@ func (e *Explorer) buildDetail() {
 
 	e.detail = tview.NewPages().
 		AddPage("rules", e.rulesFlex, true, false).
+		AddPage("set", e.buildSetPage(), true, false).
 		AddPage("info", e.info, true, true)
 }
 
@@ -616,10 +698,13 @@ func (e *Explorer) handleKey(ev *tcell.EventKey) *tcell.EventKey {
 
 	if ev.Key() == tcell.KeyTab {
 		if e.app.GetFocus() == e.tree {
-			e.app.SetFocus(e.rules)
+			e.app.SetFocus(e.detailFocus())
 		} else {
 			e.app.SetFocus(e.tree)
 		}
+		return nil
+	}
+	if e.currentSet != nil && e.handleSetKey(ev.Rune()) {
 		return nil
 	}
 	switch ev.Rune() {
@@ -646,7 +731,7 @@ func (e *Explorer) handleKey(ev *tcell.EventKey) *tcell.EventKey {
 		if e.currentChain != nil {
 			e.openEditorAdd(e.currentChain)
 		} else {
-			e.setStatus("[yellow]select a chain first to add a rule[-]")
+			e.setStatus("[yellow]select a chain or set first to add to it[-]")
 		}
 		return nil
 	case 'e':
@@ -696,6 +781,24 @@ func (e *Explorer) handleKey(ev *tcell.EventKey) *tcell.EventKey {
 	return ev
 }
 
+// handleSetKey handles the keys that act on rules in a chain and on
+// elements in a set.
+func (e *Explorer) handleSetKey(r rune) bool {
+	switch r {
+	case 'a':
+		e.openElementPage(false)
+	case 'e':
+		e.openElementPage(true)
+	case 'd':
+		e.stageDeleteElement()
+	case 'y':
+		e.yankElement()
+	default:
+		return false
+	}
+	return true
+}
+
 // yankSelectedRule writes the canonical nft syntax of the currently-
 // selected rule to the system clipboard via OSC 52.
 func (e *Explorer) yankSelectedRule() {
@@ -738,6 +841,9 @@ func (e *Explorer) cycleColumns() {
 // current selection, taking the active filter into account. Returns nil
 // if there's no current chain or no selectable rule.
 func (e *Explorer) selectedRule() *model.Rule {
+	if e.currentChain == nil {
+		return nil // the table still holds another chain's rules
+	}
 	row, _ := e.rules.GetSelection()
 	idx := row - 1 // skip header row
 	if idx < 0 || idx >= len(e.displayedRules) {
@@ -793,18 +899,16 @@ func (e *Explorer) onTreeChange(node *tview.TreeNode) {
 	if node == nil {
 		return
 	}
+	e.currentChain, e.currentSet = nil, nil
 	switch ref := node.GetReference().(type) {
 	case *model.Chain:
 		e.currentChain = ref
 		e.showChain(ref)
 	case *model.Table:
-		e.currentChain = nil
 		e.showTable(ref)
 	case *model.Set:
-		e.currentChain = nil
 		e.showSet(ref)
 	default:
-		e.currentChain = nil
 		e.detail.SwitchToPage("info")
 		e.info.SetText("[gray]Select a chain, table, or set on the left.[-]")
 	}
@@ -881,97 +985,6 @@ func (e *Explorer) showTable(t *model.Table) {
 		}
 	}
 	e.info.SetText(b.String())
-}
-
-func (e *Explorer) showSet(s *model.Set) {
-	e.detail.SwitchToPage("info")
-	var b strings.Builder
-	kind := "set"
-	if s.IsMap {
-		kind = "map"
-	}
-	fmt.Fprintf(&b, "[::b]%s %s %s %s[::-]\n\n", kind, s.Table.Family, esc(s.Table.Name), esc(s.Name))
-	fmt.Fprintf(&b, "key type:  %s\n", s.KeyType)
-	if s.IsMap {
-		fmt.Fprintf(&b, "data type: %s\n", s.DataType)
-	}
-	fmt.Fprintf(&b, "constant:  %v\n", s.Flags.Constant)
-	fmt.Fprintf(&b, "dynamic:   %v\n", s.Flags.Dynamic)
-	fmt.Fprintf(&b, "interval:  %v\n", s.Flags.Interval)
-	fmt.Fprintf(&b, "counter:   %v\n", s.Flags.Counter)
-	if s.Flags.Timeout {
-		fmt.Fprintf(&b, "timeout:   %s\n", s.Timeout)
-	}
-	fmt.Fprintf(&b, "elements:  %d\n\n", len(s.Elements))
-
-	count := 0
-	emit := func(text string, timeoutLeft time.Duration, comment string) {
-		writeSetElement(&b, text, timeoutLeft, comment)
-		count++
-	}
-
-	if s.IsMap {
-		for _, el := range s.Elements {
-			if el.IntervalEnd {
-				continue
-			}
-			val := esc(el.Value)
-			if val == "" {
-				val = "[gray]<missing-value>[-]"
-			}
-			emit(fmt.Sprintf("%s  →  %s", esc(el.Key), val), el.TimeoutLeft, el.Comment)
-			if count >= 200 {
-				fmt.Fprintf(&b, "  [gray]… %d more elided[-]\n", len(s.Elements)-count)
-				e.info.SetText(b.String())
-				return
-			}
-		}
-	} else {
-		// Pair up interval-end sentinels for display. The previous
-		// element stays in `pending` until either:
-		//   - the next element is an IntervalEnd → emit as low-high
-		//   - the next element is another start → flush pending alone
-		//   - end-of-list → flush pending alone
-		// (Mirrors renderSetElements in internal/nft/setfmt.go.)
-		var pending *model.SetElement
-		flushPending := func() {
-			if pending == nil {
-				return
-			}
-			emit(esc(pending.Key), pending.TimeoutLeft, pending.Comment)
-			pending = nil
-		}
-		for i := range s.Elements {
-			el := &s.Elements[i]
-			if el.IntervalEnd {
-				if pending != nil {
-					emit(esc(pending.Key+"-"+el.Key), pending.TimeoutLeft, pending.Comment)
-					pending = nil
-				}
-				continue
-			}
-			flushPending()
-			pending = el
-			if count >= 200 {
-				fmt.Fprintf(&b, "  [gray]… %d more elided[-]\n", len(s.Elements)-count)
-				e.info.SetText(b.String())
-				return
-			}
-		}
-		flushPending()
-	}
-	e.info.SetText(b.String())
-}
-
-func writeSetElement(b *strings.Builder, key string, timeoutLeft time.Duration, comment string) {
-	fmt.Fprintf(b, "  %s", key)
-	if timeoutLeft > 0 {
-		fmt.Fprintf(b, "   [gray]expires in %s[-]", timeoutLeft.Round(time.Second))
-	}
-	if comment != "" {
-		fmt.Fprintf(b, "   [yellow]# %s[-]", esc(comment))
-	}
-	b.WriteByte('\n')
 }
 
 func (e *Explorer) setStatus(s string) {

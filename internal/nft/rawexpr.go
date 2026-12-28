@@ -302,10 +302,13 @@ func (e *StaleRuleError) Error() string {
 	return b.String()
 }
 
-// checkRules makes sure that every rule ops refer to is still the one
-// the operator picked. nft can't express that condition itself, so call
+// checkRules makes sure that every rule and map entry ops refer to is
+// still the one the operator picked. nft can't express that condition itself, so call
 // this right before applying.
 func checkRules(ops []staged.Op) error {
+	if err := checkElements(ops); err != nil {
+		return err
+	}
 	var refs []staged.RuleOp
 	for _, op := range ops {
 		if ref, ok := op.(staged.RuleOp); ok {

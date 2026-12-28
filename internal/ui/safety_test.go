@@ -190,6 +190,7 @@ func TestStagedOpsRememberTheirRule(t *testing.T) {
 		r := &model.Rule{Chain: ch, Handle: 7, ID: id, NFT: "tcp dport 1 accept", Verdict: "accept"}
 		ch.Rules = []*model.Rule{r}
 		e.indexRules()
+		e.currentChain = ch
 		e.showChain(ch)
 		e.rules.Select(1, 0)
 		return e, r

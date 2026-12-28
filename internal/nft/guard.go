@@ -176,7 +176,11 @@ type tableRef struct {
 // further statements that act on anything.
 func touchedTables(ops []staged.Op) (tables []tableRef, ok bool) {
 	for _, op := range ops {
-		if strings.ContainsAny(op.NFT(), ";\n") {
+		text := op.NFT()
+		if r, ok := op.(*staged.ReplaceElement); ok {
+			text = r.New // of its two statements, only this is typed in
+		}
+		if strings.ContainsAny(text, ";\n") {
 			return nil, false
 		}
 		family, name, _ := op.Target()

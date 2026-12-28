@@ -36,6 +36,8 @@ const helpText = `[::b]nft-tui — keybindings[::-]
     o / O     insert after / before the selected rule
     e         edit (replace) the selected rule
     d         stage a delete of the selected rule
+              with a set or map selected, a / e / d / y act on its
+              elements; a takes a pasted list
     D         open the staged-changes / diff page
 
   [yellow]Diff page[-]

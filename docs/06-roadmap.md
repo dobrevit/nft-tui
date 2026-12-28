@@ -128,7 +128,7 @@ v1.1 is released once everything here is done.
 |----|---------------------------------------------------------------------------------------|---------|
 | 0  | Commits roll back unless confirmed; an edit never hits another rule                    | in v1.0.8 |
 | 1  | Readable rules: NAT targets, named objects, marks, `fib`, … as nft prints them         | done    |
-| 2  | Edit sets and maps, starting with adding and removing elements                         | planned |
+| 2  | Edit the elements of sets and maps: add, change, delete                                | done    |
 | 3  | Manage chains and tables: create, delete, flush, change policy                         | planned |
 | 4  | Move, copy and disable rules; toggle a rule's counter                                  | planned |
 | 5  | Undo the last commit; browse history from the audit log                                | planned |
