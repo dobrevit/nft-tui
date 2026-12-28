@@ -173,6 +173,12 @@ func (c *Conn) readTable(t *nftables.Table, fam nftables.TableFamily, raw map[ru
 			}
 			mr := convertRule(r, mc, setIndex, missingExprs(rr, r), text, quotes)
 			mr.ID = rr.id
+			mr.Conditional = rr.conditional()
+			for _, name := range rr.sets {
+				if s := setIndex[name]; s != nil {
+					mr.Sets = append(mr.Sets, s)
+				}
+			}
 			mc.Rules = append(mc.Rules, mr)
 		}
 		mt.Chains = append(mt.Chains, mc)

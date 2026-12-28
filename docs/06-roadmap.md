@@ -134,7 +134,7 @@ v1.1 is released once everything here is done.
 | 5  | Undo the last commit; browse history from the audit log                                | done    |
 | 6  | Save to `/etc/nftables.conf`, show when the live rules differ from it, and the diff    | done    |
 | 7  | Packet tracing (`nft monitor trace`)                                                   | done    |
-| 8  | Ruleset checks: unreachable, duplicate and never-hit rules, unused sets                | planned |
+| 8  | Ruleset checks: unreachable, duplicate and never-hit rules, unused sets                | done    |
 | 9  | JSON output for `-dump`                                                                | planned |
 | 10 | Themes applied everywhere                                                              | planned |
 

@@ -93,6 +93,14 @@ type Rule struct {
 	// modeEdit falls back to raw mode for those rules.
 	HasUnknownExpr bool `json:"-"`
 
+	// Conditional is set if the kernel evaluates anything in the rule that
+	// may keep it from being applied to a packet. If it isn't, the rule is
+	// known to apply to all.
+	Conditional bool `json:"-"`
+
+	// Sets are the sets and maps that the rule uses, anonymous ones included.
+	Sets []*Set `json:"-"`
+
 	// SearchKey is a precomputed lower-cased concatenation of every field
 	// the filter looks at. Built once at read time (call RebuildSearchKey
 	// after constructing a Rule) so per-keystroke substring filtering is

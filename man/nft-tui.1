@@ -343,6 +343,21 @@ are lost, but a copy is kept in the audit directory.
 .PP
 While the two differ, the header says so.
 
+.SS Ruleset checks
+.TP
+.B L
+List what in the live ruleset does nothing, and why: rules that never run
+because an earlier rule takes every packet they match, redundant and repeated
+rules, chains and sets that nothing uses, and rules whose counter is still
+zero.
+.B Enter
+goes there,
+.B b
+goes to the earlier rule that is the reason, and
+.B Space
+hides the rules without hits. Rules that the checks don't fully understand
+aren't reported as a reason, so some cases are missed.
+
 .SS Packet tracing
 .TP
 .B T

@@ -233,9 +233,7 @@ func (e *Explorer) refreshSearchResults(query string) {
 // triggers onTreeChange and populates the right pane.
 func (e *Explorer) jumpToChain(c *model.Chain) {
 	if node, ok := e.nodeByChain[c]; ok {
-		e.tree.SetCurrentNode(node)
-		e.onTreeChange(node) // the tree itself does that only when drawn
-		e.app.SetFocus(e.tree)
+		e.jumpToNode(node)
 	}
 }
 

@@ -96,6 +96,10 @@ var (
 	expiring   = regexp.MustCompile(` expires \d`)
 )
 
+// TableOwner names the program that usually creates a table with this name,
+// or returns "".
+func TableOwner(name string) string { return managedNames[name] }
+
 // outsideQuotes applies f to the parts of line that aren't quoted.
 func outsideQuotes(line string, f func(string) string) string {
 	parts := strings.Split(line, `"`)

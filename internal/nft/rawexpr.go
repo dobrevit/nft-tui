@@ -35,7 +35,8 @@ type ruleKey struct {
 type rawRule struct {
 	exprs  []string // expression names, in order
 	id     model.RuleID
-	quotes int // see countQuotes
+	sets   []string // names of those it uses
+	quotes int      // see countQuotes
 	chain  string
 }
 
@@ -230,7 +231,17 @@ func parseRule(data []byte, sets map[objectKey]uint64) (ruleKey, rawRule, error)
 		add(binary.BigEndian.AppendUint64(nil, sets[objectKey{key.family, key.table, name}]))
 	}
 	sum.Sum(rule.id.Sum[:0])
+	rule.sets = used
 	return key, rule, err
+}
+
+// unconditional are the expressions that never keep the ones after them
+// from being evaluated.
+var unconditional = []string{"counter", "immediate", "last", "log", "masq", "nat", "redir", "reject"}
+
+// conditional reports whether the rule may not apply to some packets.
+func (r *rawRule) conditional() bool {
+	return slices.ContainsFunc(r.exprs, func(name string) bool { return !slices.Contains(unconditional, name) })
 }
 
 // setName returns the set an expression uses, or "".
