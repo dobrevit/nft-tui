@@ -185,7 +185,7 @@ func TestIntegration_RenderFidelity(t *testing.T) {
 			defer cancel()
 			_, err = c.Commit(ctx, []staged.Op{&staged.ReplaceRule{
 				Family: model.Family(fam), Table: "filter", Chain: "c",
-				Handle: rule.Handle, Body: rule.NFT,
+				Handle: rule.Handle, RuleID: rule.ID, Body: rule.NFT,
 			}})
 			if err != nil {
 				if tc.exact {

@@ -49,6 +49,9 @@ func (c *Committer) DryRun(ctx context.Context, ops []staged.Op) error {
 	if err := checkTargets(ops); err != nil {
 		return err
 	}
+	if err := checkRules(ops); err != nil {
+		return err
+	}
 	path, cleanup, err := writeStagedFile(ops)
 	if err != nil {
 		return err
@@ -81,6 +84,11 @@ func (c *Committer) Commit(ctx context.Context, ops []staged.Op) (auditPath stri
 	// Validate first. If it fails we don't apply and don't archive.
 	if err := c.run(ctx, "-c", "-f", path); err != nil {
 		return "", fmt.Errorf("dry-run failed before commit: %w", err)
+	}
+	// Last thing before applying, to leave as little time as possible for
+	// the ruleset to change in between.
+	if err := checkRules(ops); err != nil {
+		return "", err
 	}
 	if err := c.run(ctx, "-f", path); err != nil {
 		if ctx.Err() != nil {

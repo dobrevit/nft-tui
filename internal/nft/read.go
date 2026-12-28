@@ -67,7 +67,7 @@ func (c *Conn) ListRuleset() (*model.Ruleset, error) {
 		nftables.TableFamilyNetdev,
 	}
 
-	exprNames, err := dumpExprNames()
+	raw, err := dumpRules()
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +80,7 @@ func (c *Conn) ListRuleset() (*model.Ruleset, error) {
 			return nil, fmt.Errorf("list tables (family=%s): %w", familyName(fam), err)
 		}
 		for _, t := range tables {
-			mt, err := c.readTable(t, fam, exprNames)
+			mt, err := c.readTable(t, fam, raw)
 			if err != nil {
 				return nil, err
 			}
@@ -101,7 +101,7 @@ func (c *Conn) ListRuleset() (*model.Ruleset, error) {
 // readTable fetches one table's sets (with elements) and chains (with rules).
 // Sets are fetched first so the rule renderer can resolve anonymous-set
 // lookups against their element lists.
-func (c *Conn) readTable(t *nftables.Table, fam nftables.TableFamily, exprNames map[ruleID][]string) (*model.Table, error) {
+func (c *Conn) readTable(t *nftables.Table, fam nftables.TableFamily, raw map[ruleKey]rawRule) (*model.Table, error) {
 	mt := &model.Table{
 		Family: model.Family(familyName(fam)),
 		Name:   t.Name,
@@ -140,7 +140,10 @@ func (c *Conn) readTable(t *nftables.Table, fam nftables.TableFamily, exprNames 
 				mt.Family, t.Name, ch.Name, err)
 		}
 		for _, r := range rules {
-			mc.Rules = append(mc.Rules, convertRule(r, mc, setIndex, missingExprs(exprNames, r)))
+			rr := raw[ruleKey{mt.Family, t.Name, r.Handle}]
+			mr := convertRule(r, mc, setIndex, missingExprs(rr, r))
+			mr.ID = rr.id
+			mc.Rules = append(mc.Rules, mr)
 		}
 		mt.Chains = append(mt.Chains, mc)
 	}

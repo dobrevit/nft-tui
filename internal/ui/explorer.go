@@ -96,6 +96,7 @@ type Explorer struct {
 	diffSummary   *tview.TextView
 	diffScript    *tview.TextView
 	diffStatus    *tview.TextView
+	diffLayout    *tview.Flex
 	commitConfirm *tview.Modal
 	dryRun        dryRunState
 	dryRunErr     string
@@ -212,8 +213,7 @@ func (e *Explorer) indexRules() {
 }
 
 // ruleKey returns the canonical key for a rule across refresh ticks.
-// Stable as long as the rule's handle isn't reused (the kernel does not
-// reuse handles within a chain's lifetime).
+// It says where a rule is, not which one it is: compare Rule.ID for that.
 func ruleKey(r *model.Rule) string {
 	return fmt.Sprintf("%s|%s|%s|%d",
 		r.Chain.Table.Family, r.Chain.Table.Name, r.Chain.Name, r.Handle)
@@ -288,7 +288,7 @@ func (e *Explorer) doRefresh() {
 }
 
 // applyRuleset merges a freshly-fetched ruleset into the live UI. If the
-// structure matches (same rule handles, same chain layout), counters are
+// structure matches (the same rules in the same places), counters are
 // updated in place — tree expansion, selection, and scroll positions are
 // preserved. Structural changes automatically trigger a tree rebuild
 // that does its best to preserve the user's current selection.
@@ -304,8 +304,9 @@ func (e *Explorer) applyRuleset(rs *model.Ruleset) {
 
 	structural := len(newRules) != len(e.ruleIdx)
 	if !structural {
-		for k := range newRules {
-			if _, ok := e.ruleIdx[k]; !ok {
+		for k, nr := range newRules {
+			// Same place, different rule: someone reloaded or replaced it.
+			if old, ok := e.ruleIdx[k]; !ok || old.ID != nr.ID {
 				structural = true
 				break
 			}
@@ -380,6 +381,17 @@ func (e *Explorer) rebuildPreservingSelection(rs *model.Ruleset) {
 	e.indexRules()
 	e.refreshHeader()
 	e.refreshTree()
+	if e.staged.Len() > 0 {
+		// Some of it may refer to rules that are gone.
+		for _, op := range e.staged.Ops() {
+			if ref, ok := op.(staged.RuleOp); ok {
+				if _, ok := e.pickedRule(ref); !ok {
+					e.dryRun = dryRunNotRun
+				}
+			}
+		}
+		e.refreshDiff()
+	}
 
 	// Try to re-locate the previously-viewed chain in the new tree.
 	if prev != nil {
@@ -751,6 +763,7 @@ func (e *Explorer) stageDeleteSelected() {
 		Table:  r.Chain.Table.Name,
 		Chain:  r.Chain.Name,
 		Handle: r.Handle,
+		RuleID: r.ID,
 	})
 	e.refreshStatusBar(e.rs.FetchedAt)
 	e.setStatus(fmt.Sprintf(

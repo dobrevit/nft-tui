@@ -31,7 +31,8 @@ follow-ups.
 - **Live monitor** (`m`) — top-N rules by pps / bps / Δpkts, per-rule
   Unicode-block sparkline over the last ~2 min
 - **Staged edits** (`--write`): `a` add, `o`/`O` insert, `e` edit, `d` delete;
-  `D` opens the diff page; F3 dry-runs via `nft -c`, F2 commits via `nft -f`
+  `D` opens the diff page; F3 dry-runs via `nft -c`, F2 commits via `nft -f`.
+  If another program changed a rule after you picked it, the commit is refused
 - **Form + raw editor**, F8 toggles. The form covers the common-case fields;
   raw mode handles 100% of nftables. Clauses nft-tui can't decode are shown as
   `<…>` placeholders, which nft refuses, so an edit can't silently drop them

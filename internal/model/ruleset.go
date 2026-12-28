@@ -77,6 +77,9 @@ type Rule struct {
 
 	Counter Counter
 
+	// ID tells this rule from any other that ends up with its handle.
+	ID RuleID `json:"-"`
+
 	// HasUnknownExpr is true when the renderer encountered at least
 	// one expression it couldn't fully decode (and emitted a
 	// `<expr:T>` / `<xt-match:N>` placeholder in NFT). Set by
@@ -91,6 +94,18 @@ type Rule struct {
 	// after constructing a Rule) so per-keystroke substring filtering is
 	// allocation-free. Not for display.
 	SearchKey string `json:"-"`
+}
+
+// RuleID pins down one rule as it was when we read it. A handle doesn't:
+// reloading a ruleset file recreates its tables, and handles start over
+// from there; `nft replace rule` puts new contents under the old handle.
+// The zero value means unknown and matches nothing.
+type RuleID struct {
+	// Table is the kernel's handle of the table. Never reused.
+	Table uint64
+	// Sum is a digest of the rule as the kernel stores it, without what
+	// changes by itself, such as counters.
+	Sum [32]byte
 }
 
 // MergeCountersFrom updates r's Counter from other, computing

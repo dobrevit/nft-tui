@@ -175,3 +175,67 @@ func TestOutcomeStaysUntilKeyPress(t *testing.T) {
 		t.Errorf("outcome still shown after a key press: %q", got)
 	}
 }
+
+// Whatever refers to a rule by handle must remember which rule that was.
+func TestStagedOpsRememberTheirRule(t *testing.T) {
+	id := model.RuleID{Table: 1, Sum: [32]byte{1}}
+	other := model.RuleID{Table: 2, Sum: [32]byte{2}}
+	setup := func() (*Explorer, *model.Rule) {
+		e, ch := testExplorer(true)
+		r := &model.Rule{Chain: ch, Handle: 7, ID: id, NFT: "tcp dport 1 accept", Verdict: "accept"}
+		ch.Rules = []*model.Rule{r}
+		e.indexRules()
+		e.showChain(ch)
+		e.rules.Select(1, 0)
+		return e, r
+	}
+	for name, stage := range map[string]func(*Explorer, *model.Rule){
+		"delete": func(e *Explorer, _ *model.Rule) { e.stageDeleteSelected() },
+		"edit": func(e *Explorer, r *model.Rule) {
+			e.openEditorReplace(r)
+			r.ID = other // while the editor is open
+			e.stageFromEditor(false)
+			r.ID = id
+		},
+		"insert": func(e *Explorer, r *model.Rule) {
+			e.openEditorInsert(r, true)
+			e.editorBody.SetText("drop", true)
+			e.stageFromEditor(false)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, r := setup()
+			stage(e, r)
+			ops := e.staged.Ops()
+			if len(ops) != 1 {
+				t.Fatalf("staged %d ops", len(ops))
+			}
+			if _, got := ops[0].(staged.RuleOp).Rule(); got != id {
+				t.Errorf("op has identity %v, want that of the rule picked", got)
+			}
+			if s := e.renderDiffSummary(ops); strings.Contains(s, staleMark) {
+				t.Errorf("fresh op marked as stale:\n%s", s)
+			}
+
+			// Another program puts a different rule in that place.
+			e.dryRun = dryRunPass
+			ch := *r.Chain
+			nr := &model.Rule{Chain: &ch, Handle: 7, ID: other, NFT: "tcp dport 9 accept"}
+			ch.Rules = []*model.Rule{nr}
+			tb := *ch.Table
+			tb.Chains = []*model.Chain{&ch}
+			ch.Table = &tb
+			e.applyRuleset(&model.Ruleset{Tables: []*model.Table{&tb}})
+			if got := e.ruleIdx[ruleKey(nr)].NFT; got != nr.NFT {
+				t.Errorf("still showing the old rule %q", got)
+			}
+			s := e.diffSummary.GetText(false)
+			if !strings.Contains(s, "since you picked it") || strings.Contains(s, "dport 9") {
+				t.Errorf("diff page doesn't flag the stale op:\n%s", s)
+			}
+			if e.dryRun != dryRunNotRun {
+				t.Error("still claims the commit is safe")
+			}
+		})
+	}
+}
