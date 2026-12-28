@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/nftables"
 	"github.com/google/nftables/userdata"
+	"golang.org/x/sys/unix"
 
 	"github.com/dobrevit/nft-tui/internal/model"
 )
@@ -120,6 +121,10 @@ func (c *Conn) readTable(t *nftables.Table, fam nftables.TableFamily, exprNames 
 		setIndex[s.Name] = ms
 	}
 
+	if mt.FlowTables, err = c.readFlowTables(t, mt); err != nil {
+		return nil, err
+	}
+
 	chains, err := c.c.ListChainsOfTableFamily(fam)
 	if err != nil {
 		return nil, fmt.Errorf("list chains (%s): %w", mt.Family, err)
@@ -141,6 +146,28 @@ func (c *Conn) readTable(t *nftables.Table, fam nftables.TableFamily, exprNames 
 	}
 
 	return mt, nil
+}
+
+func (c *Conn) readFlowTables(t *nftables.Table, mt *model.Table) ([]*model.FlowTable, error) {
+	fts, err := c.c.ListFlowtables(t)
+	if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.EOPNOTSUPP) {
+		return nil, nil // kernel older than 4.16: there can't be any
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list flowtables (%s/%s): %w", mt.Family, t.Name, err)
+	}
+	out := make([]*model.FlowTable, 0, len(fts))
+	for _, f := range fts {
+		mf := &model.FlowTable{Table: mt, Name: f.Name, Devices: f.Devices}
+		if f.Hooknum != nil && *f.Hooknum == *nftables.FlowtableHookIngress {
+			mf.Hook = "ingress" // the only hook the kernel accepts
+		}
+		if f.Priority != nil {
+			mf.Priority = int32(*f.Priority)
+		}
+		out = append(out, mf)
+	}
+	return out, nil
 }
 
 // readSet fetches a set's metadata and elements.

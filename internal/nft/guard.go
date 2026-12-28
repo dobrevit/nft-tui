@@ -1,29 +1,39 @@
 package nft
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/dobrevit/nft-tui/internal/model"
+	"github.com/dobrevit/nft-tui/internal/staged"
 )
 
-// Guard is one restore protected by a dead-man's switch: snapshot the
-// live ruleset, apply the new one, then put the old one back unless
-// Confirm is called in time.
+// Guard is one ruleset change (a commit or a restore) protected by a
+// dead-man's switch: save the live ruleset, apply the change, then put
+// the old ruleset back unless Confirm is called in time.
 //
 // It runs in its own goroutine and depends on nothing but the clock and
-// nft. In particular it never waits for the UI: a restore that cuts off
+// nft. In particular it never waits for the UI: a change that cuts off
 // the operator's SSH session also blocks writes to their terminal, and
 // the rollback has to happen precisely then.
 type Guard struct {
-	snapshot func(ctx context.Context, path string) ([]byte, error)
-	apply    func(ctx context.Context, script []byte) error
-	audit    func(AuditEntry) error
-	window   time.Duration
-	retry    time.Duration
+	// capture saves the live ruleset to path and returns the script
+	// that undoes the change.
+	capture func(ctx context.Context, path string) ([]byte, error)
+	check   func(ctx context.Context, script []byte) error
+	revert  func(ctx context.Context, script []byte) error
+	audit   func(AuditEntry) error
+	window  time.Duration
+	retry   time.Duration
 
 	confirm     chan struct{}
 	cancel      chan struct{}
@@ -36,7 +46,7 @@ type Guard struct {
 	result   GuardResult   // valid after done
 }
 
-// GuardOutcome is how a guarded restore ended.
+// GuardOutcome is how a guarded change ended.
 type GuardOutcome int
 
 const (
@@ -56,10 +66,24 @@ const (
 type GuardResult struct {
 	Outcome GuardOutcome
 	Err     error // set for GuardAborted and GuardRollbackFailed
+	// RolledBack reports that the old ruleset was put back. Its tables
+	// were recreated, so rule handles read earlier may now belong to
+	// other rules.
+	RolledBack bool
+	// AuditPath is the archived script of a commit, if there is one, and
+	// AuditErr what went wrong recording it. Neither affects Outcome.
+	AuditPath string
+	AuditErr  error
 }
 
+// ErrNoRollback means a change was not attempted because the current
+// ruleset couldn't be put back afterwards. It happens when nft can't
+// read back its own listing (some iptables-nft rules), or when another
+// process owns one of the tables involved.
+var ErrNoRollback = errors.New("the current ruleset could not be restored automatically")
+
 const (
-	applyTimeout     = 30 * time.Second
+	applyTimeout     = 60 * time.Second
 	rollbackAttempts = 3
 )
 
@@ -67,11 +91,111 @@ const (
 // saved to rollbackPath; the rollback itself uses the copy in memory, so
 // tampering with (or losing) that file can't change what is restored.
 func (c *Committer) GuardedRestore(source, rollbackPath string, window time.Duration) *Guard {
+	g := c.newGuard(window)
+	g.capture = func(ctx context.Context, path string) ([]byte, error) {
+		full, err := c.snapshotTo(ctx, path)
+		return withFlush(full), err
+	}
+	go func() {
+		script, err := os.ReadFile(source)
+		if err != nil {
+			g.settle(GuardAborted, fmt.Errorf("read snapshot %s: %w", source, err))
+			return
+		}
+		g.run(rollbackPath, func(ctx context.Context) error {
+			if err := c.restoreScript(ctx, script); err != nil {
+				return err
+			}
+			g.record("restore", source)
+			return nil
+		})
+	}()
+	return g
+}
+
+// GuardedCommit is Commit behind a dead-man's switch. rollbackPath gets
+// the whole ruleset, for manual recovery, but the rollback replaces only
+// the tables ops touch: other programs keep changing theirs while the
+// countdown runs, and may own tables we aren't allowed to recreate.
+func (c *Committer) GuardedCommit(ops []staged.Op, rollbackPath string, window time.Duration) *Guard {
+	g := c.newGuard(window)
+	g.capture = func(ctx context.Context, path string) ([]byte, error) {
+		return c.captureFor(ctx, ops, path)
+	}
+	go g.run(rollbackPath, func(ctx context.Context) error {
+		path, err := c.Commit(ctx, ops)
+		g.result.AuditPath = path
+		// An audit problem is not a commit problem: the change is live
+		// and needs the countdown like any other.
+		var auditErr *AuditError
+		if errors.As(err, &auditErr) {
+			slog.Error("commit applied but not recorded", "err", err.Error())
+			g.result.AuditErr = auditErr
+			return nil
+		}
+		return err
+	})
+	return g
+}
+
+// captureFor saves the whole ruleset to path and returns a script that
+// puts back just the tables ops touch.
+func (c *Committer) captureFor(ctx context.Context, ops []staged.Op, path string) ([]byte, error) {
+	// The names below end up on nft's command line.
+	if err := checkTargets(ops); err != nil {
+		return nil, err
+	}
+	full, err := c.snapshotTo(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	tables, ok := touchedTables(ops)
+	if !ok {
+		return withFlush(full), nil
+	}
+	var script bytes.Buffer
+	for _, t := range tables {
+		listing, err := c.list(ctx, "table", string(t.family), t.name)
+		if err != nil {
+			return nil, err
+		}
+		// `add` first, so that `delete` can't fail if the table is gone.
+		fmt.Fprintf(&script, "add table %[1]s %[2]s\ndelete table %[1]s %[2]s\n%[3]s\n",
+			t.family, t.name, listing)
+	}
+	return script.Bytes(), nil
+}
+
+type tableRef struct {
+	family model.Family
+	name   string
+}
+
+// touchedTables lists the tables ops change. ok is false if that can't
+// be known: the raw editor accepts any text, so a rule body may carry
+// further statements that act on anything.
+func touchedTables(ops []staged.Op) (tables []tableRef, ok bool) {
+	for _, op := range ops {
+		if strings.ContainsAny(op.NFT(), ";\n") {
+			return nil, false
+		}
+		family, name, _ := op.Target()
+		if ref := (tableRef{family, name}); !slices.Contains(tables, ref) {
+			tables = append(tables, ref)
+		}
+	}
+	return tables, true
+}
+
+func withFlush(listing []byte) []byte {
+	return append([]byte("flush ruleset\n"), listing...)
+}
+
+func (c *Committer) newGuard(window time.Duration) *Guard {
 	g := newGuard(window)
-	g.snapshot = c.snapshotTo
-	g.apply = c.restoreScript
+	g.check = c.checkScript
+	g.revert = c.applyScript
 	g.audit = c.Audit
-	go g.run(source, rollbackPath)
 	return g
 }
 
@@ -89,52 +213,55 @@ func newGuard(window time.Duration) *Guard {
 // Confirm keeps the new ruleset. No effect once settled.
 func (g *Guard) Confirm() { g.confirmOnce.Do(func() { close(g.confirm) }) }
 
-// Cancel rolls back now — or, if the restore is still being applied, as
+// Cancel rolls back now — or, if the change is still being applied, as
 // soon as it has been. No effect once settled.
 func (g *Guard) Cancel() { g.cancelOnce.Do(func() { close(g.cancel) }) }
 
-// Armed is closed when the new ruleset is live and the countdown runs.
+// Armed is closed when the change is live and the countdown runs.
 func (g *Guard) Armed() <-chan struct{} { return g.armed }
 
 // Deadline is when the rollback fires. Only valid after Armed.
 func (g *Guard) Deadline() time.Time { return g.deadline }
 
-// Done is closed when the restore is settled one way or the other.
+// Done is closed when the change is settled one way or the other.
 func (g *Guard) Done() <-chan struct{} { return g.done }
 
 // Result returns the outcome. Only valid after Done.
 func (g *Guard) Result() GuardResult { return g.result }
 
-func (g *Guard) run(source, rollbackPath string) {
-	defer close(g.done)
+// run makes the change and sees it through. change must leave the
+// ruleset alone if it fails.
+func (g *Guard) run(rollbackPath string, change func(context.Context) error) {
 	ctx, stop := context.WithTimeout(context.Background(), applyTimeout)
 	defer stop()
 
-	script, err := os.ReadFile(source)
+	undo, err := g.capture(ctx, rollbackPath)
 	if err != nil {
-		g.result = GuardResult{GuardAborted, fmt.Errorf("read snapshot %s: %w", source, err)}
+		g.settle(GuardAborted, fmt.Errorf("could not capture rollback: %w", err))
 		return
 	}
-	previous, err := g.snapshot(ctx, rollbackPath)
-	if err != nil {
-		g.result = GuardResult{GuardAborted, fmt.Errorf("could not capture rollback: %w", err)}
-		return
-	}
-	if err := g.apply(ctx, script); err != nil {
+	// Find out that there's no way back before we need one.
+	if err := g.check(ctx, undo); err != nil {
 		if ctx.Err() == nil {
-			g.result = GuardResult{GuardAborted, err}
+			err = fmt.Errorf("%w: %w", ErrNoRollback, err)
+		}
+		g.settle(GuardAborted, err)
+		return
+	}
+	if err := change(ctx); err != nil {
+		if ctx.Err() == nil {
+			g.settle(GuardAborted, err)
 			return
 		}
 		// We killed nft for taking too long. It may already have
 		// handed the transaction to the kernel, so don't assume the
 		// old ruleset is still there.
-		slog.Error("restore timed out; rolling back", "err", err.Error())
-		g.rollback(previous, rollbackPath, GuardAborted, err)
+		slog.Error("ruleset change timed out; rolling back", "err", err.Error())
+		g.rollback(undo, rollbackPath, GuardAborted, err)
 		return
 	}
-	g.record("restore", source)
-	slog.Info("restore applied; dead-man's switch armed",
-		"source", source, "rollback", rollbackPath, "window", g.window)
+	slog.Info("ruleset changed; dead-man's switch armed",
+		"rollback", rollbackPath, "window", g.window)
 
 	g.deadline = time.Now().Add(g.window)
 	timer := time.NewTimer(g.window)
@@ -143,35 +270,42 @@ func (g *Guard) run(source, rollbackPath string) {
 
 	select {
 	case <-g.confirm:
-		slog.Info("restore confirmed", "rollback_retained", rollbackPath)
-		g.result = GuardResult{Outcome: GuardConfirmed}
+		slog.Info("ruleset change confirmed", "rollback_retained", rollbackPath)
+		g.settle(GuardConfirmed, nil)
 	case <-g.cancel:
-		slog.Warn("restore cancelled; rolling back")
-		g.rollback(previous, rollbackPath, GuardCancelled, nil)
+		slog.Warn("ruleset change cancelled; rolling back")
+		g.rollback(undo, rollbackPath, GuardCancelled, nil)
 	case <-timer.C:
 		slog.Warn("dead-man's switch fired; rolling back")
-		g.rollback(previous, rollbackPath, GuardExpired, nil)
+		g.rollback(undo, rollbackPath, GuardExpired, nil)
 	}
 }
 
-// rollback reinstates script and settles with the given outcome.
-func (g *Guard) rollback(script []byte, path string, outcome GuardOutcome, cause error) {
+// settle publishes the outcome. Call it exactly once.
+func (g *Guard) settle(outcome GuardOutcome, err error) {
+	g.result.Outcome, g.result.Err = outcome, err
+	close(g.done)
+}
+
+// rollback runs undo and settles with the given outcome.
+func (g *Guard) rollback(undo []byte, path string, outcome GuardOutcome, cause error) {
 	var err error
 	for i := range rollbackAttempts {
 		if i > 0 {
 			time.Sleep(g.retry)
 		}
 		ctx, stop := context.WithTimeout(context.Background(), applyTimeout)
-		err = g.apply(ctx, script)
+		err = g.revert(ctx, undo)
 		stop()
 		if err == nil {
 			g.record("rollback", path)
-			g.result = GuardResult{outcome, cause}
+			g.result.RolledBack = true
+			g.settle(outcome, cause)
 			return
 		}
 		slog.Error("rollback failed", "attempt", i+1, "err", err.Error())
 	}
-	g.result = GuardResult{GuardRollbackFailed, err}
+	g.settle(GuardRollbackFailed, err)
 }
 
 func (g *Guard) record(action, file string) {
@@ -180,7 +314,7 @@ func (g *Guard) record(action, file string) {
 	}
 }
 
-// RollbackPath returns a fresh path for a pre-restore snapshot.
+// RollbackPath returns a fresh path for a snapshot taken before a change.
 func (c *Committer) RollbackPath() string {
 	dir := c.AuditDir
 	if dir == "" {

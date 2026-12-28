@@ -62,7 +62,8 @@ in `man nft-tui`.
 | `U`       | Unstage all                                         |
 | `F3`      | Dry-run via `nft -c -f`                             |
 | `F2`      | Commit via `nft -f` (opens Apply/Cancel modal,      |
-|           | enabled only after a passing F3)                    |
+|           | enabled only after a passing F3), then confirm      |
+|           | within 60 seconds — see dead-man's switch below     |
 | `Esc`     | Back to the explorer                                |
 
 ## Live monitor
@@ -74,12 +75,12 @@ in `man nft-tui`.
 | `j` / `k` | Move row (updates the sparkline)      |
 | `Esc`     | Back to the explorer                  |
 
-## Dead-man's switch (restore confirmation)
+## Dead-man's switch (after a commit or restore)
 
 | Key   | Action                                         |
 |-------|------------------------------------------------|
-| `Y`   | Apply / keep new ruleset                       |
-| `Esc` | Cancel / roll back to pre-restore state        |
+| `Y`   | Keep the new ruleset (for a restore: also applies it) |
+| `Esc` | Cancel / roll back to the previous state       |
 | —     | 60-second timeout, or nft-tui exiting, auto-rolls-back |
 
 ## Command line (`:` prefix)

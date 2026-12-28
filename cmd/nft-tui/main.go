@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -124,17 +125,17 @@ func main() {
 	exp.StartRefresh()
 	defer exp.StopRefresh()
 
-	// An unconfirmed restore must not outlive us. The deferred call
+	// An unconfirmed restore or commit must not outlive us. The deferred call
 	// covers a normal quit, Ctrl-C, a lost terminal and a panic in the
 	// UI; the handler covers signals — above all SIGHUP, which is what
-	// arrives when the restored ruleset kills the SSH session.
-	defer settleRestore(exp)
+	// arrives when the new ruleset kills the SSH session.
+	defer settleGuard(exp)
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT, syscall.SIGQUIT)
 	go func() {
 		sig := <-sigs
 		slog.Warn("exiting on signal", "signal", sig.String())
-		settleRestore(exp)
+		settleGuard(exp)
 		// Stop restores the terminal, but can block if it's gone.
 		go app.Stop()
 		time.Sleep(2 * time.Second)
@@ -156,15 +157,15 @@ func main() {
 		}
 	}
 	if err := app.SetRoot(exp.Root(), true).EnableMouse(true).Run(); err != nil {
-		settleRestore(exp) // os.Exit skips the deferred call
+		settleGuard(exp) // os.Exit skips the deferred call
 		fmt.Fprintf(os.Stderr, "nft-tui: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-// settleRestore rolls back a restore that is still awaiting confirmation
+// settleGuard rolls back a change that is still awaiting confirmation
 // and tells the operator, whose terminal is usable again by now.
-func settleRestore(exp *ui.Explorer) {
+func settleGuard(exp *ui.Explorer) {
 	result, acted := exp.Shutdown()
 	if !acted {
 		return
@@ -174,7 +175,7 @@ func settleRestore(exp *ui.Explorer) {
 	case nft.GuardRollbackFailed:
 		fmt.Fprintf(os.Stderr, "nft-tui: ROLLBACK FAILED, the unconfirmed ruleset is still live: %v\n", result.Err)
 	default:
-		fmt.Fprintln(os.Stderr, "nft-tui: exited before the restore was confirmed; previous ruleset is in place")
+		fmt.Fprintln(os.Stderr, "nft-tui: exited before the change was confirmed; previous ruleset is in place")
 	}
 }
 
@@ -299,6 +300,10 @@ func dump(rs *model.Ruleset) {
 					fmt.Printf("    [%d] %s\n", r.Handle, r.NFT)
 				}
 			}
+		}
+		for _, f := range t.FlowTables {
+			fmt.Printf("  flowtable %s { hook %s priority %d; devices = { %s }; }\n",
+				model.Printable(f.Name), f.Hook, f.Priority, model.Printable(strings.Join(f.Devices, ", ")))
 		}
 		for _, s := range t.Sets {
 			if s.IsMap {

@@ -35,10 +35,12 @@ follow-ups.
 - **Form + raw editor**, F8 toggles. The form covers the common-case fields;
   raw mode handles 100% of nftables. Clauses nft-tui can't decode are shown as
   `<…>` placeholders, which nft refuses, so an edit can't silently drop them
-- **Snapshot / restore** via `:w <path>` / `:r <path>`. Restore is guarded by a
-  60-second dead-man's switch that auto-rolls-back if not confirmed, or if
-  nft-tui exits or loses its terminal first — recovers from SSH-lockout
-  scenarios automatically. Requires `--write`
+- **Automatic rollback**: every commit and restore starts a 60-second
+  dead-man's switch. If you don't confirm, or nft-tui exits or loses its
+  terminal first, the previous rules come back — so a bad rule can't lock you
+  out over SSH
+- **Snapshot / restore** via `:w <path>` / `:r <path>`; restoring requires
+  `--write`
 - **Audit log** in `$XDG_STATE_HOME/nft-tui/` — per-commit nft files plus a
   rolling `audit.log` with timestamp / UID / username / action / payload
 - **Themes** (`default`, `high-contrast`, `mono`) via `--theme`
@@ -89,8 +91,6 @@ lets it issue the nf_tables syscalls.
 |---|---|
 | `.deb` (Debian / Ubuntu) | `sudo dpkg -i nft-tui_<ver>_linux_amd64.deb` |
 | `.rpm` (Fedora / RHEL) | `sudo rpm -i nft-tui-<ver>.linux_amd64.rpm` |
-| Homebrew (Linuxbrew) | `brew tap dobrevit/nft-tui && brew install nft-tui` |
-| Snap | `sudo snap install --dangerous --classic nft-tui_<ver>_amd64.snap` |
 | Container | `docker pull ghcr.io/dobrevit/nft-tui:latest` |
 | Static binary | grab the `.tar.gz` from the [release page](https://github.com/dobrevit/nft-tui/releases) and `tar xf`; copy `nft-tui` to `/usr/local/bin` |
 
