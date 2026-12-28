@@ -23,7 +23,12 @@ follow-ups.
 
 ## Highlights
 
-- **Netlink read path** via [`google/nftables`](https://github.com/google/nftables) — no `nft` shell-out for inspection
+- **Netlink read path** via [`google/nftables`](https://github.com/google/nftables): works
+  without the `nft` program and is cheap enough to refresh every 2 s
+- **Rules in nft's own words**: if `nft` is installed, NAT targets, sets, marks,
+  `fib`, named counters and so on look exactly as in `nft list ruleset`. It is
+  only run when rules change; without it a built-in renderer covers the common
+  clauses
 - **Live counters** refreshed every 2 s (tunable), plus an opt-in `NFT_MSG_NEW*`
   subscription that refreshes within 250 ms of any external change
 - **Tree explorer + rule table** with configurable column presets, `/` filter,
@@ -34,8 +39,9 @@ follow-ups.
   `D` opens the diff page; F3 dry-runs via `nft -c`, F2 commits via `nft -f`.
   If another program changed a rule after you picked it, the commit is refused
 - **Form + raw editor**, F8 toggles. The form covers the common-case fields;
-  raw mode handles 100% of nftables. Clauses nft-tui can't decode are shown as
-  `<…>` placeholders, which nft refuses, so an edit can't silently drop them
+  raw mode handles 100% of nftables. Clauses that can't be shown (iptables-nft extensions, or
+  uncommon ones if `nft` isn't installed) appear as `<…>` placeholders, which
+  nft refuses, so an edit can't silently drop them
 - **Automatic rollback**: every commit and restore starts a 60-second
   dead-man's switch. If you don't confirm, or nft-tui exits or loses its
   terminal first, the previous rules come back — so a bad rule can't lock you

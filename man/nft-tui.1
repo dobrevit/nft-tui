@@ -36,9 +36,16 @@ talks to the kernel directly over netlink via the
 .UR https://github.com/google/nftables
 .B google/nftables
 .UE
-library for the read path, and shells out to
+library for the read path. If
+.BR nft (8)
+is installed, it is asked for the text of rules that are new or have
+changed; otherwise a built-in renderer is used, which shows less common
+clauses as
+.B <...>
+placeholders.
+Writes always go through
 .B nft
-for writes so the operator gets nft's battle-tested validator on
+so the operator gets nft's battle-tested validator on
 every dry-run and a paste-ready audit file after every commit.
 
 .SH OPTIONS

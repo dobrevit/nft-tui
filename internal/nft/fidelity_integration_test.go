@@ -25,8 +25,9 @@ func TestIntegration_RenderFidelity(t *testing.T) {
 		t.Skip("nft binary not on $PATH")
 	}
 
-	// exact=true additionally requires that we can render the rule, so
-	// a regression to "everything is a placeholder" doesn't pass.
+	// exact=true additionally requires that our own renderer can express
+	// the rule, so a regression to "everything is a placeholder" doesn't
+	// pass. With nft's text that is required of every rule.
 	cases := []struct {
 		family string
 		rule   string
@@ -145,10 +146,22 @@ func TestIntegration_RenderFidelity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
+	builtin, err := NewConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = builtin.Close() }()
+	builtin.texts.list = func(model.Family, string) (string, error) { return "", exec.ErrNotFound }
 	c := &Committer{}
 
-	for _, tc := range cases {
-		t.Run(tc.family+"/"+tc.rule, func(t *testing.T) {
+	for i := range 2 * len(cases) {
+		tc, conn, renderer := cases[i/2], conn, "nft"
+		if i%2 == 1 {
+			conn, renderer = builtin, "builtin"
+		} else {
+			tc.exact = true
+		}
+		t.Run(renderer+"/"+tc.family+"/"+tc.rule, func(t *testing.T) {
 			fam, chain := tc.family, ""
 			if fam == "nat" {
 				fam, chain = "ip", "{ type nat hook postrouting priority 0; }"
