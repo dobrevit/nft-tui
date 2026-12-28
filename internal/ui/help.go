@@ -51,6 +51,11 @@ const helpText = `[::b]nft-tui — keybindings[::-]
     H         history of commits; Enter there undoes one
     W         compare with the saved ruleset (/etc/nftables.conf), save
 
+  [yellow]Packet tracing[-]
+    T         pick packets with a filter such as "tcp dport 22", and see
+              which rules they meet and what becomes of them; Enter
+              there goes to the rule
+
   [yellow]Diff page[-]
     F3        dry-run via nft -c -f
     F2        commit via nft -f (after F3 passes); then Y within

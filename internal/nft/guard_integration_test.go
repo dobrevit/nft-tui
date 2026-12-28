@@ -102,6 +102,7 @@ func TestIntegration_GuardedCommit(t *testing.T) {
 func TestIntegration_GuardWithOwnedTable(t *testing.T) {
 	before := guardBaseline(t)
 	owner := exec.Command("nft", "-i")
+	owner.Env = append(os.Environ(), "HOME=/dev/null") // no history file
 	in, err := owner.StdinPipe()
 	if err != nil {
 		t.Fatal(err)

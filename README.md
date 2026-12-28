@@ -64,6 +64,9 @@ follow-ups.
 - **Save**: `W` compares the live rules with `/etc/nftables.conf`, shows the
   diff, and writes the file. The header says when they differ. Temporary bans
   and tables of other programs, such as Docker's, are left out
+- **Packet tracing**: `T` picks packets with a filter such as `tcp dport 22`
+  and shows which rules each of them met, and which one dropped it. It uses a
+  temporary table that the kernel removes when nft-tui ends
 - **Audit log** in `$XDG_STATE_HOME/nft-tui/` — per-commit nft files plus a
   rolling `audit.log` with timestamp / UID / username / action / payload
 - **Themes** (`default`, `high-contrast`, `mono`) via `--theme`
