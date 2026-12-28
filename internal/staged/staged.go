@@ -236,20 +236,12 @@ func (o *FlushChain) Target() (family model.Family, table, chain string) {
 // nft has no \" escape (verified by the staged-op round-trip test
 // against `nft -c -f`). Substitute `"` → `'` so operator intent
 // (visible quotes around a phrase) is preserved without breaking
-// the grammar; strip newlines and NUL bytes too since they'd kill
-// either nft's parser or downstream `grep` of the audit log.
+// the grammar; strip newlines and other non-printables too since they'd
+// kill either nft's parser or downstream `grep` of the audit log.
 func fmtComment(c string) string {
 	if c == "" {
 		return ""
 	}
-	safe := strings.Map(func(r rune) rune {
-		switch r {
-		case '"':
-			return '\''
-		case '\n', '\r', 0:
-			return -1
-		}
-		return r
-	}, c)
+	safe := strings.ReplaceAll(model.Printable(c), `"`, "'")
 	return ` comment "` + safe + `"`
 }

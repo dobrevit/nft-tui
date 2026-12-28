@@ -85,7 +85,10 @@ commands, the F2 commit modal). Default is read-only.
 Directory where committed nft scripts are archived. Default is
 .B $XDG_STATE_HOME/nft-tui
 (falls back to
-.BR ~/.local/state/nft-tui ).
+.BR ~/.local/state/nft-tui ,
+or
+.B /var/lib/nft-tui
+if there is no home directory).
 A rolling
 .B audit.log
 is kept alongside the per-commit files.
@@ -112,11 +115,13 @@ Default
 If non-empty, expose Go's
 .B net/http/pprof
 endpoints on
-.IR addr .
-Dev-only — the endpoint leaks goroutine stacks, allocation
-profiles, and other runtime internals; bind to
-.B 127.0.0.1
-in any environment except a private workstation. Connect with
+.IR addr ,
+which must be a loopback IP and port. Only available in binaries built
+with
+.BR "go build \-tags pprof" ;
+release builds contain no HTTP server and exit with an error. The
+endpoint has no authentication and exposes process memory, including the
+ruleset, to every local user. Connect with
 .RS 4
 .EX
 go tool pprof http://127.0.0.1:6060/debug/pprof/heap
@@ -302,8 +307,9 @@ in the source tree).
 .TP
 .B $XDG_STATE_HOME/nft-tui/audit.log
 Append-only audit log. One header per operation:
-timestamp, UID, username, action (commit / restore / rollback),
-op count, archived filename.
+timestamp, UID, username, invoking user when run through
+.BR sudo (8),
+action (commit / restore / rollback), op count, archived filename.
 .TP
 .B $XDG_STATE_HOME/nft-tui/audit-YYYYMMDD-HHMMSS.NNN.nft
 Per-commit archive: the exact nft script applied. Pastes cleanly
@@ -312,7 +318,12 @@ into Ansible or a config-management repo.
 .B $XDG_STATE_HOME/nft-tui/rollback-YYYYMMDD-HHMMSS.NNN.nft
 Auto-captured rollback snapshot taken immediately before a
 .B :r
-restore is applied. Used by the dead-man's switch.
+restore is applied. The dead-man's switch restores the same content from
+memory; the file is there for manual recovery. If nft-tui exits, loses
+its terminal, or receives SIGHUP, SIGINT, SIGQUIT or SIGTERM before the
+restore is confirmed, it rolls back first. SIGKILL cannot be caught: in
+that case apply this file by hand, after
+.BR "nft flush ruleset" .
 
 .SH ENVIRONMENT
 .TP

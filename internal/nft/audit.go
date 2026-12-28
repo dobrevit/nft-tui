@@ -7,6 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/dobrevit/nft-tui/internal/model"
 )
 
 // auditFilename is the rolling log under AuditDir. Append-only,
@@ -25,6 +29,11 @@ type AuditEntry struct {
 	// /etc/passwd lookup failed).
 	UID  int
 	User string
+
+	// SudoUser is who invoked sudo, when that's how we became root.
+	// Without it every entry on a sudo-managed box just says "root".
+	// Filled in by Audit; informational, since root can set it freely.
+	SudoUser string
 
 	// Ops is the staged-op count for a commit; ignored for restore /
 	// rollback.
@@ -56,14 +65,17 @@ func (e AuditEntry) format() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s  uid=%d", at.UTC().Format(time.RFC3339), e.UID)
 	if e.User != "" {
-		fmt.Fprintf(&b, " (%s)", e.User)
+		fmt.Fprintf(&b, " (%s)", model.Printable(e.User))
+	}
+	if e.SudoUser != "" {
+		fmt.Fprintf(&b, "  sudo_user=%s", model.Printable(e.SudoUser))
 	}
 	fmt.Fprintf(&b, "  action=%s", e.Action)
 	if e.Ops > 0 {
 		fmt.Fprintf(&b, "  ops=%d", e.Ops)
 	}
 	if e.File != "" {
-		fmt.Fprintf(&b, "  file=%s", e.File)
+		fmt.Fprintf(&b, "  file=%s", model.Printable(e.File))
 	}
 	b.WriteByte('\n')
 	if e.Body != "" {
@@ -87,17 +99,20 @@ func (c *Committer) Audit(e AuditEntry) error {
 	if c.AuditDir == "" {
 		return nil
 	}
-	if err := os.MkdirAll(c.AuditDir, 0o750); err != nil {
+	if err := os.MkdirAll(c.AuditDir, 0o700); err != nil {
 		return fmt.Errorf("create audit dir: %w", err)
 	}
 	path := filepath.Join(c.AuditDir, auditFilename)
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY|unix.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return fmt.Errorf("open audit log: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 	if e.UID == 0 && e.User == "" {
 		e.UID, e.User = currentOperator()
+	}
+	if e.SudoUser == "" && os.Geteuid() == 0 {
+		e.SudoUser = os.Getenv("SUDO_USER")
 	}
 	if _, err := f.WriteString(e.format()); err != nil {
 		return fmt.Errorf("write audit entry: %w", err)

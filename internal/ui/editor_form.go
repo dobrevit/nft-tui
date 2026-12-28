@@ -2,6 +2,8 @@ package ui
 
 import (
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/gdamore/tcell/v2"
@@ -48,11 +50,9 @@ var ctStateLabels = []string{"established", "related", "new", "invalid"}
 // formFields struct. Used when openEditorReplace decides the form
 // view is safe to open (rule has no unknown expressions).
 //
-// Fields the renderer doesn't decode (log + log prefix) are left at
-// their zero value — the form view will not pre-populate them, but
-// the operator can re-tick them and the regenerated body will still
-// include other parts. Log preservation would need the renderer to
-// extract Log.Data, which it currently only emits as text.
+// Fields the renderer doesn't decode (log + log prefix, limits, …) are
+// left at their zero value. That makes the result lossy for such rules:
+// check formCanExpress before letting the form near an existing rule.
 func formFieldsFromRule(r *model.Rule) *formFields {
 	ff := &formFields{ctStates: make([]bool, len(ctStateLabels))}
 	ff.iifname = r.IIfName
@@ -90,6 +90,37 @@ func formFieldsFromRule(r *model.Rule) *formFields {
 	return ff
 }
 
+// Dropdown contents. A value that isn't listed can't be shown by the
+// widget, which would silently reset it to the first entry.
+var (
+	formProtos   = []string{"any", "tcp", "udp", "icmp", "icmpv6"}
+	formVerdicts = []string{"", "accept", "drop", "reject", "return"}
+)
+
+var counterValues = regexp.MustCompile(`\bcounter packets \d+ bytes \d+`)
+
+// normaliseBody strips what may differ between two spellings of the same
+// rule: surrounding space and live counter values.
+func normaliseBody(body string) string {
+	return counterValues.ReplaceAllString(strings.TrimSpace(body), "counter")
+}
+
+// formCanExpress reports whether the form, loaded from r, would write
+// back exactly the rule it was loaded from.
+func formCanExpress(r *model.Rule, body string) bool {
+	ff := formFieldsFromRule(r)
+	return slices.Contains(formProtos, ff.proto) &&
+		slices.Contains(formVerdicts, ff.verdict) &&
+		ff.regenerateBody() == normaliseBody(body)
+}
+
+// nftQuote quotes s for nft, which has no escape sequences: %q would
+// turn a quote into `\"`, which nft reads as a backslash and the end of
+// the string.
+func nftQuote(s string) string {
+	return `"` + strings.ReplaceAll(model.Printable(s), `"`, "'") + `"`
+}
+
 // regenerateBody builds an nft rule body from the current form fields.
 // Order matches nft's canonical layout (matches first, then statements,
 // then verdict). The empty-field check skips each clause cleanly so a
@@ -98,10 +129,10 @@ func (f *formFields) regenerateBody() string {
 	var parts []string
 
 	if f.iifname != "" {
-		parts = append(parts, fmt.Sprintf(`iifname %q`, f.iifname))
+		parts = append(parts, "iifname "+nftQuote(f.iifname))
 	}
 	if f.oifname != "" {
-		parts = append(parts, fmt.Sprintf(`oifname %q`, f.oifname))
+		parts = append(parts, "oifname "+nftQuote(f.oifname))
 	}
 	if f.saddr != "" {
 		parts = append(parts, "ip saddr "+f.saddr)
@@ -112,18 +143,11 @@ func (f *formFields) regenerateBody() string {
 	if states := f.ctStateClause(); states != "" {
 		parts = append(parts, states)
 	}
-	if f.proto != "" && f.proto != "any" {
-		if f.sport != "" {
-			parts = append(parts, fmt.Sprintf("%s sport %s", f.proto, f.sport))
-		}
-		if f.dport != "" {
-			parts = append(parts, fmt.Sprintf("%s dport %s", f.proto, f.dport))
-		}
-	}
+	parts = append(parts, f.protoClauses()...)
 	if f.log {
 		s := "log"
 		if f.logPref != "" {
-			s = fmt.Sprintf(`log prefix %q`, f.logPref)
+			s = "log prefix " + nftQuote(f.logPref)
 		}
 		parts = append(parts, s)
 	}
@@ -134,6 +158,34 @@ func (f *formFields) regenerateBody() string {
 		parts = append(parts, f.verdict)
 	}
 	return strings.Join(parts, " ")
+}
+
+// protoClauses renders the protocol and port matches. Every field that
+// is filled in must show up here: leaving one out widens the rule, and
+// "tcp, accept" must never come out as a bare `accept`.
+func (f *formFields) protoClauses() []string {
+	portProto := f.proto
+	var parts []string
+	switch {
+	case f.proto == "" || f.proto == "any":
+		if f.sport == "" && f.dport == "" {
+			return nil
+		}
+		// Ports without a protocol: both that the form knows.
+		parts = append(parts, "meta l4proto { tcp, udp }")
+		portProto = "th"
+	case f.sport == "" && f.dport == "":
+		return []string{"meta l4proto " + f.proto}
+	}
+	// For icmp this yields `icmp dport N`, which nft rejects. Good: the
+	// operator asked for something that doesn't exist.
+	if f.sport != "" {
+		parts = append(parts, fmt.Sprintf("%s sport %s", portProto, f.sport))
+	}
+	if f.dport != "" {
+		parts = append(parts, fmt.Sprintf("%s dport %s", portProto, f.dport))
+	}
+	return parts
 }
 
 // ctStateClause renders the `ct state { … }` match from the bound
@@ -190,8 +242,7 @@ func (e *Explorer) buildEditorForm() *tview.Form {
 	f.AddInputField("ip saddr", ff.saddr, 24, nil, func(s string) { ff.saddr = s; push() })
 	f.AddInputField("ip daddr", ff.daddr, 24, nil, func(s string) { ff.daddr = s; push() })
 
-	protos := []string{"any", "tcp", "udp", "icmp", "icmpv6"}
-	f.AddDropDown("L4 proto", protos, indexOf(protos, ff.proto, 0), func(opt string, _ int) {
+	f.AddDropDown("L4 proto", formProtos, indexOf(formProtos, ff.proto, 0), func(opt string, _ int) {
 		ff.proto = opt
 		push()
 	})
@@ -212,8 +263,7 @@ func (e *Explorer) buildEditorForm() *tview.Form {
 	f.AddCheckbox("log", ff.log, func(c bool) { ff.log = c; push() })
 	f.AddInputField("log prefix", ff.logPref, 24, nil, func(s string) { ff.logPref = s; push() })
 
-	verdicts := []string{"", "accept", "drop", "reject", "return"}
-	f.AddDropDown("verdict", verdicts, indexOf(verdicts, ff.verdict, 0), func(opt string, _ int) {
+	f.AddDropDown("verdict", formVerdicts, indexOf(formVerdicts, ff.verdict, 0), func(opt string, _ int) {
 		ff.verdict = opt
 		push()
 	})
@@ -318,6 +368,13 @@ func (e *Explorer) toggleEditorView() {
 		e.editorViews.ResizeItem(e.editorBody, 0, 3)
 		e.app.SetFocus(e.editorBody)
 	} else {
+		// The first change in the form overwrites the text, so don't
+		// switch to it while the text says something the form doesn't.
+		body := normaliseBody(e.editorBody.GetText())
+		if body != "" && body != e.formFields.regenerateBody() {
+			e.setStatus("[yellow]the form can't represent this rule text — clear it first to use the form[-]")
+			return
+		}
 		e.editorView = viewForm
 		e.editorViews.ResizeItem(e.editorBody, 0, 0)
 		e.editorViews.ResizeItem(e.editorForm, 0, 3)

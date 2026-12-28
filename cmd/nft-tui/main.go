@@ -8,12 +8,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
-	//nolint:gosec // G108: pprof is intentionally available, gated
-	// behind --pprof (default empty = disabled) and surfaced via
-	// slog.Warn when enabled; see startPprof.
-	_ "net/http/pprof"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/rivo/tview"
@@ -43,7 +40,7 @@ func main() {
 		theme        = flag.String("theme", "default", "colour theme: "+ui.ThemeNames())
 		columns      = flag.String("columns", "default", "rule-list column preset: "+ui.ColumnPresetNames())
 		logFile      = flag.String("log-file", "", "append diagnostic logs to <path>; empty disables logging entirely (the TUI never writes to stderr)")
-		pprofAddr    = flag.String("pprof", "", "if non-empty, expose net/http/pprof on this address (e.g. 127.0.0.1:6060). DEV ONLY — pprof leaks runtime internals.")
+		pprofAddr    = flag.String("pprof", "", "expose net/http/pprof on this loopback address (e.g. 127.0.0.1:6060). Only in binaries built with -tags pprof.")
 		showVersion  = flag.Bool("version", false, "print version information and exit")
 	)
 	flag.Parse()
@@ -84,7 +81,11 @@ func main() {
 	defer closeLog()
 
 	if *pprofAddr != "" {
-		startPprof(*pprofAddr)
+		if err := startPprof(*pprofAddr); err != nil {
+			closeLog()
+			fmt.Fprintf(os.Stderr, "nft-tui: --pprof: %v\n", err)
+			os.Exit(2) //nolint:gocritic // closeLog above is the explicit cleanup
+		}
 	}
 
 	conn, err := nft.NewConn()
@@ -123,6 +124,23 @@ func main() {
 	exp.StartRefresh()
 	defer exp.StopRefresh()
 
+	// An unconfirmed restore must not outlive us. The deferred call
+	// covers a normal quit, Ctrl-C, a lost terminal and a panic in the
+	// UI; the handler covers signals — above all SIGHUP, which is what
+	// arrives when the restored ruleset kills the SSH session.
+	defer settleRestore(exp)
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT, syscall.SIGQUIT)
+	go func() {
+		sig := <-sigs
+		slog.Warn("exiting on signal", "signal", sig.String())
+		settleRestore(exp)
+		// Stop restores the terminal, but can block if it's gone.
+		go app.Stop()
+		time.Sleep(2 * time.Second)
+		os.Exit(1)
+	}()
+
 	if *useMonitor {
 		watchCtx, watchCancel := context.WithCancel(context.Background())
 		defer watchCancel()
@@ -138,40 +156,26 @@ func main() {
 		}
 	}
 	if err := app.SetRoot(exp.Root(), true).EnableMouse(true).Run(); err != nil {
+		settleRestore(exp) // os.Exit skips the deferred call
 		fmt.Fprintf(os.Stderr, "nft-tui: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-// startPprof spawns the net/http/pprof endpoint on addr. The
-// `_ "net/http/pprof"` import at the top of the file already
-// registered the standard handlers on the default mux; here we
-// just light up an HTTP server.
-//
-// pprof leaks goroutine stacks, allocation profiles, and any other
-// runtime detail an attacker would love — bind to localhost
-// (127.0.0.1:N or [::1]:N) in any environment other than a private
-// dev box. The flag accepts anything net.Listen accepts; we don't
-// silently rewrite to localhost because that would also be a
-// surprise. Operator's call, surfaced via slog.Warn so the audit
-// trail records it.
-func startPprof(addr string) {
-	srv := &http.Server{
-		Addr:              addr,
-		ReadHeaderTimeout: 5 * time.Second,
+// settleRestore rolls back a restore that is still awaiting confirmation
+// and tells the operator, whose terminal is usable again by now.
+func settleRestore(exp *ui.Explorer) {
+	result, acted := exp.Shutdown()
+	if !acted {
+		return
 	}
-	slog.Warn("pprof endpoint enabled",
-		"addr", addr,
-		"note", "exposes runtime internals; localhost-only in production",
-	)
-	go func() {
-		// ListenAndServe blocks until shutdown / error. We don't
-		// gracefully shut it down — the process exit kills the
-		// goroutine and pprof clients see a connection close.
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			slog.Error("pprof listener failed", "addr", addr, "err", err.Error())
-		}
-	}()
+	switch result.Outcome {
+	case nft.GuardConfirmed:
+	case nft.GuardRollbackFailed:
+		fmt.Fprintf(os.Stderr, "nft-tui: ROLLBACK FAILED, the unconfirmed ruleset is still live: %v\n", result.Err)
+	default:
+		fmt.Fprintln(os.Stderr, "nft-tui: exited before the restore was confirmed; previous ruleset is in place")
+	}
 }
 
 // setupLogging configures slog according to --log-file. Empty path =>
@@ -279,13 +283,13 @@ func applyConfigDefaults(
 func dump(rs *model.Ruleset) {
 	fmt.Printf("# ruleset fetched at %s — %d tables\n", rs.FetchedAt.Format("15:04:05"), len(rs.Tables))
 	for _, t := range rs.Tables {
-		fmt.Printf("table %s %s\n", t.Family, t.Name)
+		fmt.Printf("table %s %s\n", t.Family, model.Printable(t.Name))
 		for _, c := range t.Chains {
 			if c.IsBase {
 				fmt.Printf("  chain %s { type %s hook %s priority %d; policy %s; }\n",
-					c.Name, c.Type, c.Hook, c.Priority, c.Policy)
+					model.Printable(c.Name), c.Type, c.Hook, c.Priority, c.Policy)
 			} else {
-				fmt.Printf("  chain %s {}\n", c.Name)
+				fmt.Printf("  chain %s {}\n", model.Printable(c.Name))
 			}
 			for _, r := range c.Rules {
 				if r.Counter.Present {
@@ -299,10 +303,10 @@ func dump(rs *model.Ruleset) {
 		for _, s := range t.Sets {
 			if s.IsMap {
 				fmt.Printf("  map %s { type %s : %s; %d elements }\n",
-					s.Name, s.KeyType, s.DataType, len(s.Elements))
+					model.Printable(s.Name), s.KeyType, s.DataType, len(s.Elements))
 			} else {
 				fmt.Printf("  set %s { type %s; %d elements }\n",
-					s.Name, s.KeyType, len(s.Elements))
+					model.Printable(s.Name), s.KeyType, len(s.Elements))
 			}
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
@@ -108,6 +109,9 @@ type Explorer struct {
 	// Restore / dead-man's switch state.
 	deadmanView *tview.TextView
 	deadman     *deadmanState
+	// activeGuard is the most recent guarded restore. Shutdown reads it
+	// from other goroutines, hence atomic.
+	activeGuard atomic.Pointer[nft.Guard]
 
 	// sparkBuffers is the per-rule ring buffer of pps samples used by
 	// the monitor sparkline. Keyed by ruleKey; trimmed to sparkSamples
@@ -153,7 +157,8 @@ type Explorer struct {
 // to disable refresh (e.g. for tests or one-shot rendering).
 // writeMode toggles the Phase 3 edit affordances (a / e / d keys, the
 // rule editor page, the diff/commit screen). False means read-only.
-// committer must be non-nil iff writeMode is true.
+// committer may be set in read-only mode too (`:w` snapshots use it), so
+// it says nothing about whether writes are allowed — check writeMode.
 // columnsIdx is the initial rule-list column preset; cycle at runtime with c.
 func NewExplorer(
 	app *tview.Application,
@@ -264,7 +269,7 @@ func (e *Explorer) doRefresh() {
 	e.app.QueueUpdateDraw(func() {
 		if err != nil {
 			slog.Warn("refresh failed", "err", err.Error())
-			e.setStatus(fmt.Sprintf("[red]refresh error: %v[-]", err))
+			e.setStatus("[red]refresh error: " + esc(err.Error()) + "[-]")
 			return
 		}
 		// Verbose by design — operators turn on the log file for
@@ -337,7 +342,7 @@ func (e *Explorer) FullRebuild() {
 	}
 	rs, err := e.fetch()
 	if err != nil {
-		e.setStatus(fmt.Sprintf("[red]rebuild failed: %v[-]", err))
+		e.setStatus("[red]rebuild failed: " + esc(err.Error()) + "[-]")
 		return
 	}
 	e.rebuildPreservingSelection(rs)
@@ -392,7 +397,7 @@ func (e *Explorer) rebuildPreservingSelection(rs *model.Ruleset) {
 		e.detail.SwitchToPage("info")
 		e.info.SetText(fmt.Sprintf(
 			"[yellow]The chain %s %s › %s was removed externally.[-]",
-			prev.family, prev.table, prev.chain))
+			prev.family, esc(prev.table), esc(prev.chain)))
 		e.refreshStatusBar(rs.FetchedAt)
 		return
 	}
@@ -404,7 +409,7 @@ func (e *Explorer) rebuildPreservingSelection(rs *model.Ruleset) {
 func (e *Explorer) refreshHeader() {
 	e.header.SetText(fmt.Sprintf(
 		"[::b]nft-tui[::-]  host: %s   ruleset @ %s",
-		e.host, e.rs.FetchedAt.Format("15:04:05"),
+		esc(e.host), e.rs.FetchedAt.Format("15:04:05"),
 	))
 }
 
@@ -496,7 +501,7 @@ func (e *Explorer) refreshTree() {
 }
 
 func (e *Explorer) buildTableNode(t *model.Table) *tview.TreeNode {
-	tnode := tview.NewTreeNode(fmt.Sprintf("%s %s", t.Family, t.Name)).
+	tnode := tview.NewTreeNode(esc(fmt.Sprintf("%s %s", t.Family, t.Name))).
 		SetReference(t).
 		SetSelectable(true).
 		SetColor(tcell.ColorAqua)
@@ -506,7 +511,7 @@ func (e *Explorer) buildTableNode(t *model.Table) *tview.TreeNode {
 			label = fmt.Sprintf("%s   {%s, %s, prio %d, %s}",
 				c.Name, c.Type, c.Hook, c.Priority, c.Policy)
 		}
-		cnode := tview.NewTreeNode(label).
+		cnode := tview.NewTreeNode(esc(label)).
 			SetReference(c).
 			SetSelectable(true)
 		e.nodeByChain[c] = cnode
@@ -527,7 +532,7 @@ func (e *Explorer) buildTableNode(t *model.Table) *tview.TreeNode {
 			SetColor(tcell.ColorGray)
 		for _, s := range plainSets {
 			group.AddChild(tview.NewTreeNode(
-				fmt.Sprintf("%s : %s", s.Name, s.KeyType),
+				esc(fmt.Sprintf("%s : %s", s.Name, s.KeyType)),
 			).SetReference(s).SetSelectable(true))
 		}
 		tnode.AddChild(group)
@@ -538,7 +543,7 @@ func (e *Explorer) buildTableNode(t *model.Table) *tview.TreeNode {
 			SetColor(tcell.ColorGray)
 		for _, s := range maps {
 			group.AddChild(tview.NewTreeNode(
-				fmt.Sprintf("%s : %s → %s", s.Name, s.KeyType, s.DataType),
+				esc(fmt.Sprintf("%s : %s → %s", s.Name, s.KeyType, s.DataType)),
 			).SetReference(s).SetSelectable(true))
 		}
 		tnode.AddChild(group)
@@ -679,7 +684,7 @@ func (e *Explorer) yankSelectedRule() {
 		return
 	}
 	if err := yankToTerminal(r.NFT); err != nil {
-		e.setStatus(fmt.Sprintf("[red]yank failed: %v[-]", err))
+		e.setStatus("[red]yank failed: " + esc(err.Error()) + "[-]")
 		return
 	}
 	e.setStatus(fmt.Sprintf(
@@ -732,7 +737,7 @@ func (e *Explorer) stageDeleteSelected() {
 		e.setStatus("[yellow]no rule selected to delete[-]")
 		return
 	}
-	e.staged.Append(&staged.DeleteRule{
+	e.stage(&staged.DeleteRule{
 		Family: r.Chain.Table.Family,
 		Table:  r.Chain.Table.Name,
 		Chain:  r.Chain.Name,
@@ -741,7 +746,14 @@ func (e *Explorer) stageDeleteSelected() {
 	e.refreshStatusBar(e.rs.FetchedAt)
 	e.setStatus(fmt.Sprintf(
 		"staged delete of rule #%d in %s %s %s — D to review, F3 dry-run, F2 commit",
-		r.Handle, r.Chain.Table.Family, r.Chain.Table.Name, r.Chain.Name))
+		r.Handle, r.Chain.Table.Family, esc(r.Chain.Table.Name), esc(r.Chain.Name)))
+}
+
+// stage adds op to the change list. Any earlier dry-run result is void:
+// it was for a different script.
+func (e *Explorer) stage(op staged.Op) {
+	e.staged.Append(op)
+	e.dryRun = dryRunNotRun
 }
 
 // editSelected opens the editor in modeEdit for the currently-selected
@@ -792,7 +804,7 @@ func (e *Explorer) showChain(c *model.Chain) {
 	if e.ruleSort != ruleSortNatural {
 		title += fmt.Sprintf(" — sorted: %s", e.sortDescription())
 	}
-	e.rules.SetTitle(title)
+	e.rules.SetTitle(esc(title))
 
 	cols := e.activeColumnSet()
 	for col, spec := range cols.columns {
@@ -814,7 +826,7 @@ func (e *Explorer) showChain(c *model.Chain) {
 	e.sortDisplayedRules()
 	for i, r := range e.displayedRules {
 		for col, spec := range cols.columns {
-			e.rules.SetCell(i+1, col, dataCell(spec.value(r)))
+			e.rules.SetCell(i+1, col, dataCell(esc(spec.value(r))))
 		}
 	}
 
@@ -829,16 +841,16 @@ func (e *Explorer) showChain(c *model.Chain) {
 func (e *Explorer) showTable(t *model.Table) {
 	e.detail.SwitchToPage("info")
 	var b strings.Builder
-	fmt.Fprintf(&b, "[::b]table %s %s[::-]\n\n", t.Family, t.Name)
+	fmt.Fprintf(&b, "[::b]table %s %s[::-]\n\n", t.Family, esc(t.Name))
 	fmt.Fprintf(&b, "chains:     %d\n", len(t.Chains))
 	fmt.Fprintf(&b, "sets:       %d\n", len(t.Sets))
 	fmt.Fprintf(&b, "flowtables: %d\n", len(t.FlowTables))
 	for _, c := range t.Chains {
 		if c.IsBase {
 			fmt.Fprintf(&b, "  • %-20s base   %s/%s prio=%d policy=%s\n",
-				c.Name, c.Type, c.Hook, c.Priority, c.Policy)
+				esc(c.Name), c.Type, c.Hook, c.Priority, c.Policy)
 		} else {
-			fmt.Fprintf(&b, "  • %-20s regular\n", c.Name)
+			fmt.Fprintf(&b, "  • %-20s regular\n", esc(c.Name))
 		}
 	}
 	e.info.SetText(b.String())
@@ -851,7 +863,7 @@ func (e *Explorer) showSet(s *model.Set) {
 	if s.IsMap {
 		kind = "map"
 	}
-	fmt.Fprintf(&b, "[::b]%s %s %s %s[::-]\n\n", kind, s.Table.Family, s.Table.Name, s.Name)
+	fmt.Fprintf(&b, "[::b]%s %s %s %s[::-]\n\n", kind, s.Table.Family, esc(s.Table.Name), esc(s.Name))
 	fmt.Fprintf(&b, "key type:  %s\n", s.KeyType)
 	if s.IsMap {
 		fmt.Fprintf(&b, "data type: %s\n", s.DataType)
@@ -876,11 +888,11 @@ func (e *Explorer) showSet(s *model.Set) {
 			if el.IntervalEnd {
 				continue
 			}
-			val := el.Value
+			val := esc(el.Value)
 			if val == "" {
 				val = "[gray]<missing-value>[-]"
 			}
-			emit(fmt.Sprintf("%s  →  %s", el.Key, val), el.TimeoutLeft, el.Comment)
+			emit(fmt.Sprintf("%s  →  %s", esc(el.Key), val), el.TimeoutLeft, el.Comment)
 			if count >= 200 {
 				fmt.Fprintf(&b, "  [gray]… %d more elided[-]\n", len(s.Elements)-count)
 				e.info.SetText(b.String())
@@ -899,14 +911,14 @@ func (e *Explorer) showSet(s *model.Set) {
 			if pending == nil {
 				return
 			}
-			emit(pending.Key, pending.TimeoutLeft, pending.Comment)
+			emit(esc(pending.Key), pending.TimeoutLeft, pending.Comment)
 			pending = nil
 		}
 		for i := range s.Elements {
 			el := &s.Elements[i]
 			if el.IntervalEnd {
 				if pending != nil {
-					emit(pending.Key+"-"+el.Key, pending.TimeoutLeft, pending.Comment)
+					emit(esc(pending.Key+"-"+el.Key), pending.TimeoutLeft, pending.Comment)
 					pending = nil
 				}
 				continue
@@ -930,7 +942,7 @@ func writeSetElement(b *strings.Builder, key string, timeoutLeft time.Duration, 
 		fmt.Fprintf(b, "   [gray]expires in %s[-]", timeoutLeft.Round(time.Second))
 	}
 	if comment != "" {
-		fmt.Fprintf(b, "   [yellow]# %s[-]", comment)
+		fmt.Fprintf(b, "   [yellow]# %s[-]", esc(comment))
 	}
 	b.WriteByte('\n')
 }

@@ -2,7 +2,6 @@ package ui
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -223,17 +222,17 @@ func (e *Explorer) runSnapshotCommand(path string) {
 		return
 	}
 	if e.committer == nil {
-		e.setStatus("[red]no committer configured (start with --write)[-]")
+		e.setStatus("[red]no committer configured[-]")
 		return
 	}
 	target := expandTilde(path)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := e.committer.Snapshot(ctx, target); err != nil {
-		e.setStatus(fmt.Sprintf("[red]snapshot failed: %v[-]", err))
+		e.setStatus("[red]snapshot failed: " + esc(err.Error()) + "[-]")
 		return
 	}
-	e.setStatus(fmt.Sprintf("[green]snapshot written to %s[-]", target))
+	e.setStatus("[green]snapshot written to " + esc(target) + "[-]")
 }
 
 // runRestoreCommand routes `:r <path>` into the dead-man's switch

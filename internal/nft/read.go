@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -65,6 +66,11 @@ func (c *Conn) ListRuleset() (*model.Ruleset, error) {
 		nftables.TableFamilyNetdev,
 	}
 
+	exprNames, err := dumpExprNames()
+	if err != nil {
+		return nil, err
+	}
+
 	rs := &model.Ruleset{FetchedAt: time.Now()}
 
 	for _, fam := range families {
@@ -73,7 +79,7 @@ func (c *Conn) ListRuleset() (*model.Ruleset, error) {
 			return nil, fmt.Errorf("list tables (family=%s): %w", familyName(fam), err)
 		}
 		for _, t := range tables {
-			mt, err := c.readTable(t, fam)
+			mt, err := c.readTable(t, fam, exprNames)
 			if err != nil {
 				return nil, err
 			}
@@ -94,7 +100,7 @@ func (c *Conn) ListRuleset() (*model.Ruleset, error) {
 // readTable fetches one table's sets (with elements) and chains (with rules).
 // Sets are fetched first so the rule renderer can resolve anonymous-set
 // lookups against their element lists.
-func (c *Conn) readTable(t *nftables.Table, fam nftables.TableFamily) (*model.Table, error) {
+func (c *Conn) readTable(t *nftables.Table, fam nftables.TableFamily, exprNames map[ruleID][]string) (*model.Table, error) {
 	mt := &model.Table{
 		Family: model.Family(familyName(fam)),
 		Name:   t.Name,
@@ -129,7 +135,7 @@ func (c *Conn) readTable(t *nftables.Table, fam nftables.TableFamily) (*model.Ta
 				mt.Family, t.Name, ch.Name, err)
 		}
 		for _, r := range rules {
-			mc.Rules = append(mc.Rules, convertRule(r, mc, setIndex))
+			mc.Rules = append(mc.Rules, convertRule(r, mc, setIndex, missingExprs(exprNames, r)))
 		}
 		mt.Chains = append(mt.Chains, mc)
 	}
@@ -163,13 +169,7 @@ func (c *Conn) readSet(s *nftables.Set, t *model.Table) (*model.Set, error) {
 		return nil, fmt.Errorf("list set elements (%s/%s/%s): %w",
 			t.Family, t.Name, s.Name, err)
 	}
-	ms.Elements = make([]model.SetElement, 0, len(els))
-	// nftables.SetElement is ~128 bytes; iterate by index so the range
-	// loop doesn't copy each one (and convertSetElement keeps its
-	// value-receiver signature, no API churn for callers).
-	for i := range els {
-		ms.Elements = append(ms.Elements, convertSetElement(ms, els[i]))
-	}
+	ms.Elements = convertSetElements(ms, els)
 	ms.Size = len(ms.Elements)
 	return ms, nil
 }
@@ -199,8 +199,15 @@ func convertChain(c *nftables.Chain, t *model.Table) *model.Chain {
 	return mc
 }
 
-func convertRule(r *nftables.Rule, ch *model.Chain, sets map[string]*model.Set) *model.Rule {
+// convertRule builds our model of a rule. missing is a placeholder for
+// expressions the netlink library couldn't decode, or "".
+func convertRule(r *nftables.Rule, ch *model.Chain, sets map[string]*model.Set, missing string) *model.Rule {
 	rendered := RenderRule(r, sets)
+	if missing != "" {
+		// Up front, so a truncated listing can't hide it.
+		rendered.NFT = strings.TrimSpace(missing + " " + rendered.NFT)
+		rendered.HasUnknownExpr = true
+	}
 	mr := &model.Rule{
 		Chain:   ch,
 		Handle:  r.Handle,
@@ -224,6 +231,10 @@ func convertRule(r *nftables.Rule, ch *model.Chain, sets map[string]*model.Set) 
 	}
 	mr.HasUnknownExpr = rendered.HasUnknownExpr
 	if c, ok := userdata.GetString(r.UserData, userdata.TypeComment); ok && c != "" {
+		// Kernel-supplied free text: it ends up on the terminal, in the
+		// clipboard and in nft scripts. nft has no way to escape a
+		// quote inside a string, so it can't be allowed to contain one.
+		c = strings.ReplaceAll(model.Printable(c), `"`, "'")
 		mr.Comment = c
 		// nft's textual form puts the comment at the end of the rule.
 		mr.NFT = mr.NFT + ` comment "` + c + `"`
