@@ -36,6 +36,7 @@ type rawRule struct {
 	exprs  []string // expression names, in order
 	id     model.RuleID
 	quotes int // see countQuotes
+	chain  string
 }
 
 // Attributes x/sys/unix lacks.
@@ -177,6 +178,7 @@ func parseRule(data []byte, sets map[objectKey]uint64) (ruleKey, rawRule, error)
 			key.table = ad.String()
 		case unix.NFTA_RULE_CHAIN:
 			add(ad.Bytes())
+			rule.chain = ad.String()
 		case unix.NFTA_RULE_HANDLE:
 			key.handle = ad.Uint64()
 		case unix.NFTA_RULE_USERDATA: // the comment
@@ -309,13 +311,19 @@ func checkRules(ops []staged.Op) error {
 	if err := checkElements(ops); err != nil {
 		return err
 	}
-	var refs []staged.RuleOp
+	var (
+		refs     []staged.RuleOp
+		contents []staged.ContentsOp
+	)
 	for _, op := range ops {
-		if ref, ok := op.(staged.RuleOp); ok {
-			refs = append(refs, ref)
+		switch op := op.(type) {
+		case staged.RuleOp:
+			refs = append(refs, op)
+		case staged.ContentsOp:
+			contents = append(contents, op)
 		}
 	}
-	if len(refs) == 0 {
+	if len(refs) == 0 && len(contents) == 0 {
 		return nil
 	}
 	live, err := dumpRules()
@@ -325,7 +333,27 @@ func checkRules(ops []staged.Op) error {
 	if stale := staleOps(refs, live); len(stale) > 0 {
 		return &StaleRuleError{stale}
 	}
+	for _, op := range contents {
+		family, table, chain := op.Target()
+		sums := map[uint64][32]byte{}
+		for key, rule := range live {
+			if key.family == family && key.table == table && (chain == "" || rule.chain == chain) {
+				sums[key.handle] = rule.id.Sum
+			}
+		}
+		if model.RulesDigest(sums) != op.Contents() {
+			return &StaleContentsError{op}
+		}
+	}
 	return nil
+}
+
+// StaleContentsError reports a staged op that would delete other rules
+// than those the operator saw.
+type StaleContentsError struct{ Op staged.ContentsOp }
+
+func (e *StaleContentsError) Error() string {
+	return "rules were added, changed or removed since you staged this; look again, then unstage and redo:\n  " + e.Op.Describe()
 }
 
 func staleOps(refs []staged.RuleOp, live map[ruleKey]rawRule) []staged.RuleOp {

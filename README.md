@@ -41,6 +41,10 @@ follow-ups.
 - **Edit sets and maps**: with a set selected, `a` adds elements (type or paste
   a list), `e` changes one, `d` deletes. Mistyped addresses are caught before
   nft would look them up in the DNS
+- **Manage tables, chains, sets and maps**: `n` creates one, `X` deletes and
+  `F` flushes what is selected in the tree, `P` switches a base chain between
+  accept and drop. Nothing that is still in use is deleted, and nor are rules
+  that were added after you looked.
 - **Form + raw editor**, F8 toggles. The form covers the common-case fields;
   raw mode handles 100% of nftables. Clauses that can't be shown (iptables-nft extensions, or
   uncommon ones if `nft` isn't installed) appear as `<…>` placeholders, which

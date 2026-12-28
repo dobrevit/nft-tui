@@ -7,7 +7,11 @@
 package model
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 )
@@ -106,6 +110,34 @@ type RuleID struct {
 	// Sum is a digest of the rule as the kernel stores it, without what
 	// changes by itself, such as counters.
 	Sum [32]byte
+}
+
+// RulesDigest identifies a group of rules: which there are, and what they
+// say. Traffic doesn't change it. sums holds RuleID.Sum by rule handle.
+func RulesDigest(sums map[uint64][32]byte) [32]byte {
+	h := sha256.New()
+	for _, handle := range slices.Sorted(maps.Keys(sums)) {
+		sum := sums[handle]
+		h.Write(binary.BigEndian.AppendUint64(nil, handle))
+		h.Write(sum[:])
+	}
+	return [32]byte(h.Sum(nil))
+}
+
+// Digest is the RulesDigest of the chain's rules.
+func (c *Chain) Digest() [32]byte { return digestChains(c) }
+
+// Digest is the RulesDigest of all rules in the table.
+func (t *Table) Digest() [32]byte { return digestChains(t.Chains...) }
+
+func digestChains(chains ...*Chain) [32]byte {
+	sums := map[uint64][32]byte{}
+	for _, c := range chains {
+		for _, r := range c.Rules {
+			sums[r.Handle] = r.ID.Sum
+		}
+	}
+	return RulesDigest(sums)
 }
 
 // MergeCountersFrom updates r's Counter from other, computing

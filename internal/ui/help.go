@@ -38,6 +38,9 @@ const helpText = `[::b]nft-tui — keybindings[::-]
     d         stage a delete of the selected rule
               with a set or map selected, a / e / d / y act on its
               elements; a takes a pasted list
+    n         create a table, chain, set or map
+    X / F     delete / flush the selected table, chain, set or map
+    P         switch a base chain's policy (accept / drop)
     D         open the staged-changes / diff page
 
   [yellow]Diff page[-]

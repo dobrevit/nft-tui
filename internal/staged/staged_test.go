@@ -65,9 +65,7 @@ func TestOpNFT(t *testing.T) {
 		},
 		{
 			name: "flush chain",
-			op: &FlushChain{
-				Family: model.FamilyINet, Table: "filter", Chain: "input",
-			},
+			op:   &FlushChain{ChainRef: ChainRef{Family: model.FamilyINet, Table: "filter", Chain: "input"}},
 			want: `flush chain inet filter input`,
 		},
 		{

@@ -225,27 +225,6 @@ func (o *ReplaceRule) Target() (family model.Family, table, chain string) {
 
 func (o *ReplaceRule) Rule() (handle uint64, id model.RuleID) { return o.Handle, o.RuleID }
 
-// FlushChain empties a chain in one shot. Distinct from deleting every
-// rule individually because it survives even if rules were added by an
-// external process between our last refresh and the commit.
-type FlushChain struct {
-	Family model.Family
-	Table  string
-	Chain  string
-}
-
-func (o *FlushChain) NFT() string {
-	return fmt.Sprintf("flush chain %s %s %s", o.Family, o.Table, o.Chain)
-}
-
-func (o *FlushChain) Describe() string {
-	return fmt.Sprintf("flush %s %s %s", o.Family, o.Table, o.Chain)
-}
-
-func (o *FlushChain) Target() (family model.Family, table, chain string) {
-	return o.Family, o.Table, o.Chain
-}
-
 // fmtComment returns ` comment "X"` for non-empty c, "" otherwise. The
 // leading space is part of the return value so callers can concatenate
 // unconditionally.
