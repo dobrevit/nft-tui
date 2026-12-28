@@ -61,6 +61,9 @@ follow-ups.
 - **Undo**: `Z` takes back the last commit, `H` shows the history and can undo
   any commit in it, also after a restart. What other programs changed in the
   meantime stays
+- **Save**: `W` compares the live rules with `/etc/nftables.conf`, shows the
+  diff, and writes the file. The header says when they differ. Temporary bans
+  and tables of other programs, such as Docker's, are left out
 - **Audit log** in `$XDG_STATE_HOME/nft-tui/` — per-commit nft files plus a
   rolling `audit.log` with timestamp / UID / username / action / payload
 - **Themes** (`default`, `high-contrast`, `mono`) via `--theme`
@@ -208,6 +211,7 @@ privately (`devops@dobrev.it`).
 - A `firewalld` / `ufw` replacement. We target raw nftables; higher-level
   abstractions are out of scope.
 - A daemon. `nft-tui` is a short-lived interactive process. Persistent rule
-  storage is whatever the OS already does (`/etc/nftables.conf`, systemd).
+  storage is whatever the OS already does (`/etc/nftables.conf`, systemd): `W`
+  writes that file, and the OS loads it at boot.
 - Multi-host fanout. If you want to manage 50 routers at once, use Ansible to
   push `nft` files; this tool is one host at a time.

@@ -20,7 +20,7 @@ const auditFilename = "audit.log"
 
 // AuditEntry describes one operation worth recording.
 type AuditEntry struct {
-	// Action is "commit", "restore", or "rollback". Free-form to allow
+	// Action is "commit", "restore", "rollback", or "save". Free-form to allow
 	// future verbs without an enum migration.
 	Action string
 
@@ -40,11 +40,13 @@ type AuditEntry struct {
 	Ops int
 
 	// File is the per-commit archive filename (relative is fine), set
-	// by Commit. For restore / rollback this is the snapshot source.
+	// by Commit. For restore / rollback this is the snapshot source, for save
+	// the file that was written.
 	File string
 
 	// Saved is the name of the file, next to the log, that has the whole
-	// ruleset from before a commit or restore.
+	// ruleset from before a commit or restore, or the old content of a saved
+	// file.
 	Saved string
 
 	// Undoes is the File of the commit that this commit takes back.

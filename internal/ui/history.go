@@ -27,7 +27,7 @@ type stagedUndo struct {
 
 func (e *Explorer) buildHistoryPage() tview.Primitive {
 	e.historyTable = tview.NewTable().SetSelectable(true, false).SetFixed(1, 0)
-	e.historyTable.SetBorder(true).SetTitle(" Commits, latest first ").SetTitleAlign(tview.AlignLeft)
+	e.historyTable.SetBorder(true).SetTitle(" Latest first ").SetTitleAlign(tview.AlignLeft)
 	attachTableScrollHints(e.historyTable)
 	e.historyTable.SetSelectionChangedFunc(func(row, _ int) { e.showHistoryEntry(row - 1) })
 	e.historyScript = tview.NewTextView().SetWrap(false)
@@ -97,6 +97,8 @@ func (e *Explorer) openHistory(i int) {
 		}
 		what, state := fmt.Sprintf("%d change(s)", h.Ops), ""
 		switch {
+		case h.Action == "save":
+			what = "saved to " + h.File
 		case h.Action != "commit":
 			what = h.Action + " " + filepath.Base(h.File)
 		case h.Undoes != "":
@@ -158,7 +160,16 @@ func (e *Explorer) showHistoryEntry(i int) {
 	for i := range lines {
 		lines[i] = model.Printable(lines[i])
 	}
+	if h.Action == "save" {
+		lines = []string{"the live ruleset, to " + model.Printable(h.File)}
+		if h.Saved != "" {
+			lines = append(lines, "old content: "+filepath.Join(e.committer.AuditDir, filepath.Base(h.Saved)))
+		}
+	}
 	e.historyScript.SetText(strings.Join(lines, "\n")).ScrollToBeginning()
+	if h.Action == "save" {
+		return
+	}
 	e.historyHint.SetText("[gray]" + esc("file: "+filepath.Join(e.committer.AuditDir, filepath.Base(h.File))) + "[-]")
 }
 
@@ -168,7 +179,7 @@ func (e *Explorer) undoLast() {
 		return
 	}
 	i := slices.IndexFunc(e.history, func(h nft.HistoryEntry) bool {
-		return !h.RolledBack && !h.Undone && h.Undoes == ""
+		return !h.RolledBack && !h.Undone && h.Undoes == "" && h.Action != "save"
 	})
 	if i < 0 {
 		e.notify("[yellow]nothing to undo[-]")
@@ -188,6 +199,13 @@ func (e *Explorer) undo(i int) {
 	switch {
 	case !e.canWrite():
 		refuse("read-only mode — start with --write to undo")
+		return
+	case h.Action == "save":
+		why := "Saving didn't change the live ruleset, so there is nothing to undo."
+		if h.Saved != "" {
+			why += " The file from before is " + filepath.Join(e.committer.AuditDir, filepath.Base(h.Saved)) + "."
+		}
+		refuse(why)
 		return
 	case h.RolledBack:
 		refuse("This was rolled back, so there is nothing to undo.")

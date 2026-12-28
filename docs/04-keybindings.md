@@ -21,6 +21,7 @@ in `man nft-tui`.
 | `D`       | Diff / commit page                           |
 | `Z`       | Undo the last commit                         |
 | `H`       | History of commits                           |
+| `W`       | Compare with the saved ruleset, and save     |
 | `c`       | Cycle rule-list column preset                |
 
 ## Tree (left pane)
@@ -133,6 +134,37 @@ or chains in question, the undo is refused and says why.
   first. The same file is there for commits that can't be undone.
 - Commits made before v1.1 can't be undone.
 
+## Saving
+
+Changes to the live ruleset are gone after a reboot unless they are saved to
+the file that is loaded at boot: `/etc/nftables.conf`, or the one given with
+`-save-file`. The header says `differs from saved` while the two differ.
+
+`W` (or `:w` without a path) shows which tables differ and how.
+
+| Key       | Action                                                      |
+|-----------|-------------------------------------------------------------|
+| `Space`   | Choose what goes in the file for the selected table: the live version, the old one, or nothing |
+| `F2`      | Save, after a confirmation; needs `--write`                 |
+| `R`       | Compare again                                               |
+| `Tab`     | Switch between the list and the diff                        |
+| `Esc`     | Back                                                        |
+
+- Counter values and elements that expire, such as bans by fail2ban, are
+  neither compared nor saved.
+- Tables of iptables-nft, Docker, libvirt, firewalld and fail2ban are left out
+  unless you choose otherwise: these programs create them themselves. Tables
+  that you leave out are remembered in the file.
+- The file is written as nft lists the ruleset. Comments, variables and
+  includes in it are lost; the page says how many. A copy of the old file is
+  kept in the audit directory.
+- If the file had `flush ruleset`, it still does. If not, loading it replaces
+  only the tables in it.
+- Before it is written, nft loads the new file in a network namespace of its
+  own, to see that the result is the same. That needs `CAP_SYS_ADMIN`.
+- The page warns if `nftables.service` isn't enabled, and if the rules name
+  interfaces that have to exist when the file is loaded.
+
 ## Live monitor
 
 | Key       | Action                                |
@@ -154,6 +186,7 @@ or chains in question, the undo is refused and says why.
 
 | Command             | Action                                              |
 |---------------------|-----------------------------------------------------|
+| `:w`                | Compare with the saved ruleset, like `W`            |
 | `:w <path>`         | Snapshot the live ruleset to `<path>`               |
 | `:write <path>`     | (long form)                                         |
 | `:r <path>`         | Restore from snapshot (60-second dead-man's switch); needs `--write` |

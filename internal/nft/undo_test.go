@@ -325,3 +325,13 @@ func TestResolve(t *testing.T) {
 		t.Errorf("deletes another mapping: %v %v", err, ops)
 	}
 }
+
+// A save isn't what a rollback rolls back.
+func TestHistoryWithSaves(t *testing.T) {
+	h := parseHistory("# 2026-01-01T10:00:00Z  uid=0  action=commit  ops=1  file=audit-1.nft  saved=rollback-1.nft\nx\n\n" +
+		"# 2026-01-01T10:00:01Z  uid=0  action=save  file=/etc/nftables.conf\n\n" +
+		"# 2026-01-01T10:01:00Z  uid=0  action=rollback  file=/x/rollback-1.nft\n\n")
+	if len(h) != 2 || h[0].Action != "save" || h[0].RolledBack || !h[1].RolledBack {
+		t.Errorf("%+v", h)
+	}
+}

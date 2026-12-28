@@ -56,6 +56,11 @@
 # ~/.local/state/nft-tui).
 # audit_dir = "/var/lib/nft-tui"
 
+# File the ruleset is loaded from at boot. W compares the live ruleset with it
+# and saves to it. "" disables that. Default: /etc/nftables.conf, or where
+# this distribution has it.
+# save_file = "/etc/nftables.conf"
+
 # Append structured diagnostic logs to this file. Empty = no
 # logging (the default). Distinct from audit_dir's audit.log:
 # audit.log records every commit / restore / rollback as a paste-

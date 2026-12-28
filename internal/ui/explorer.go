@@ -174,6 +174,21 @@ type Explorer struct {
 	history       []nft.HistoryEntry
 	stagedUndo    stagedUndo
 
+	// Page to save the ruleset, and what the header says about that.
+	savePath      string
+	saveCheck     chan struct{} // see watchSaved
+	saveSignature [32]byte
+	unsaved       bool
+	savedLayout   *tview.Flex
+	savedTable    *tview.Table
+	savedDiff     *tview.TextView
+	savedHint     *tview.TextView
+	saveConfirm   *tview.Modal
+	saved         *nft.Saved // nil while that is being read
+	saveRows      []nft.SaveRow
+	saveBoot      string // why the file isn't loaded at boot
+	saveRun       int    // counts reads, to drop the result of old ones
+
 	// copied is the rule that putRule inserts, without counter values.
 	copied *model.Rule
 	// currentTable is set if a table itself is selected.
@@ -262,6 +277,10 @@ func (e *Explorer) StartRefresh() {
 	e.stop = make(chan struct{})
 	e.refreshTrigger = make(chan struct{}, 1)
 	go e.refreshLoop()
+	if e.savePath != "" && e.committer != nil {
+		e.saveCheck = make(chan struct{}, 1)
+		go e.watchSaved(e.stop)
+	}
 }
 
 // TriggerRefresh asks the refresh loop to fetch immediately. Safe to
@@ -336,6 +355,7 @@ func (e *Explorer) applyRuleset(rs *model.Ruleset) {
 		}
 	}
 
+	defer e.queueSaveCheck()
 	structural := len(newRules) != len(e.ruleIdx) || outline(rs) != outline(e.rs)
 	if !structural {
 		for k, nr := range newRules {
@@ -529,9 +549,13 @@ func (e *Explorer) rebuildPreservingSelection(rs *model.Ruleset) {
 }
 
 func (e *Explorer) refreshHeader() {
+	unsaved := ""
+	if e.unsaved {
+		unsaved = "   [yellow]differs from saved: W[-]"
+	}
 	e.header.SetText(fmt.Sprintf(
-		"[::b]nft-tui[::-]  host: %s   ruleset @ %s",
-		esc(e.host), e.rs.FetchedAt.Format("15:04:05"),
+		"[::b]nft-tui[::-]  host: %s   ruleset @ %s%s",
+		esc(e.host), e.rs.FetchedAt.Format("15:04:05"), unsaved,
 	))
 }
 
@@ -588,6 +612,8 @@ func (e *Explorer) build() {
 		AddPage("new-kind", newKind, false, false).
 		AddPage("new", newForm, true, false).
 		AddPage("history", e.buildHistoryPage(), true, false).
+		AddPage("saved", e.buildSavedPage(), true, false).
+		AddPage("confirm-save", e.buildSaveConfirm(), false, false).
 		AddPage("diff", e.buildDiffPage(), true, false).
 		AddPage("monitor", e.buildMonitorPage(), true, false).
 		AddPage("deadman", e.buildDeadmanPage(), true, false).
@@ -823,6 +849,9 @@ func (e *Explorer) handleKey(ev *tcell.EventKey) *tcell.EventKey {
 		if e.loadHistory() {
 			e.openHistory(0)
 		}
+		return nil
+	case 'W':
+		e.openSaved()
 		return nil
 	case 'D':
 		e.openDiff()

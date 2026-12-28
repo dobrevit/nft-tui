@@ -107,6 +107,19 @@ A rolling
 is kept alongside the per-commit files.
 
 .TP
+\fB\-save\-file\fR \fIpath\fR
+File that the ruleset is loaded from at boot, which
+.B W
+compares the live ruleset with and saves to. Default is
+.BR /etc/nftables.conf ,
+or
+.B /etc/sysconfig/nftables.conf
+or
+.B /etc/nftables.nft
+if only that exists. An empty path disables this. Config file key:
+.BR save_file .
+
+.TP
 .B \-monitor
 Subscribe to kernel netlink events (\fBNFT_MSG_NEW*\fR / \fBNFT_MSG_DEL*\fR)
 so the UI refreshes immediately when another process changes the
@@ -316,6 +329,20 @@ Show the history of commits.
 .B Enter
 undoes the selected one. To redo a commit, undo its undo.
 
+.SS Saving
+.TP
+.B W
+Compare the live ruleset with the file that is loaded at boot, table by table.
+.B Space
+chooses what goes in the file for a table: the live version, the old one, or
+nothing.
+.B F2
+writes the file; this requires \-write. Counter values and elements that expire
+are neither compared nor saved. Comments, variables and includes in the file
+are lost, but a copy is kept in the audit directory.
+.PP
+While the two differ, the header says so.
+
 .SS Tables, chains, sets and maps
 These keys act on what is selected in the tree and require \-write.
 .TP
@@ -387,6 +414,7 @@ monitor   = true
 theme     = "default"
 columns   = "default"
 audit_dir = "/var/lib/nft-tui"
+save_file = "/etc/nftables.conf"
 .EE
 .RE
 Falls back to
@@ -404,7 +432,7 @@ in the source tree).
 Append-only audit log. One header per operation:
 timestamp, UID, username, invoking user when run through
 .BR sudo (8),
-action (commit / restore / rollback), op count, archived filename,
+action (commit / restore / rollback / save), op count, archived filename,
 the file with the ruleset from before (saved=) and, for an undo, the
 archive of the commit it undoes (undoes=).
 .TP
@@ -414,6 +442,11 @@ into Ansible or a config-management repo.
 .TP
 .B $XDG_STATE_HOME/nft-tui/audit-YYYYMMDD-HHMMSS.NNN.undo.json
 What it takes to undo that commit.
+.TP
+.B $XDG_STATE_HOME/nft-tui/replaced-YYYYMMDD-HHMMSS.NNN.nft
+What was in the file that
+.B W
+wrote.
 .TP
 .B $XDG_STATE_HOME/nft-tui/rollback-YYYYMMDD-HHMMSS.NNN.nft
 Snapshot of the whole ruleset, taken immediately before a commit or a

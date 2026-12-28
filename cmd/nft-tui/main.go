@@ -37,6 +37,7 @@ func main() {
 		refreshEvery = flag.Duration("refresh", 2*time.Second, "live-counter refresh interval (e.g. 500ms, 5s, 0 to disable)")
 		writeMode    = flag.Bool("write", false, "enable edit/commit affordances (a / e / d keys, commit screen). Default is read-only.")
 		auditDir     = flag.String("audit-dir", nft.DefaultAuditDir(), "directory where committed nft scripts are archived")
+		saveFile     = flag.String("save-file", nft.DefaultSavePath(), "file the ruleset is loaded from at boot; W compares and saves to it, empty disables that")
 		useMonitor   = flag.Bool("monitor", true, "subscribe to kernel netlink events for immediate refresh on external changes")
 		theme        = flag.String("theme", "default", "colour theme: "+ui.ThemeNames())
 		columns      = flag.String("columns", "default", "rule-list column preset: "+ui.ColumnPresetNames())
@@ -54,7 +55,7 @@ func main() {
 	// Layer the per-host config file under the CLI flags. Anything the
 	// operator set explicitly on argv wins; the config file fills in
 	// the rest. A missing default file is silent.
-	applyConfigDefaults(*configPath, refreshEvery, writeMode, auditDir, useMonitor, theme, columns, logFile)
+	applyConfigDefaults(*configPath, refreshEvery, writeMode, auditDir, useMonitor, theme, columns, logFile, saveFile)
 
 	// Validate CLI / config combinations BEFORE opening the log file —
 	// a bad theme name exits 2 without `defer closeLog()` getting to
@@ -122,6 +123,7 @@ func main() {
 	app := tview.NewApplication()
 	committer := &nft.Committer{AuditDir: *auditDir}
 	exp := ui.NewExplorer(app, rs, conn.ListRuleset, *refreshEvery, *writeMode, committer, colsIdx)
+	exp.SetSavePath(*saveFile)
 	exp.StartRefresh()
 	defer exp.StopRefresh()
 
@@ -224,7 +226,7 @@ func applyConfigDefaults(
 	auditDir *string,
 	monitor *bool,
 	theme, columns *string,
-	logFile *string,
+	logFile, saveFile *string,
 ) {
 	path := cfgPath
 	pathExplicit := path != ""
@@ -275,6 +277,9 @@ func applyConfigDefaults(
 	}
 	if !explicit["log-file"] && cfg.LogFile != nil {
 		*logFile = *cfg.LogFile
+	}
+	if !explicit["save-file"] && cfg.SaveFile != nil {
+		*saveFile = *cfg.SaveFile
 	}
 }
 

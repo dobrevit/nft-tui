@@ -25,6 +25,7 @@ monitor = false
 theme = "high-contrast"
 columns = "debug"
 audit_dir = "/var/log/nft-tui"
+save_file = "/etc/my.nft"
 `)
 	cfg, err := Load(p)
 	if err != nil {
@@ -44,6 +45,9 @@ audit_dir = "/var/log/nft-tui"
 	}
 	if cfg.Columns == nil || *cfg.Columns != "debug" {
 		t.Errorf("columns = %v, want debug", cfg.Columns)
+	}
+	if cfg.SaveFile == nil || *cfg.SaveFile != "/etc/my.nft" {
+		t.Errorf("save_file = %v, want /etc/my.nft", cfg.SaveFile)
 	}
 	if cfg.AuditDir == nil || *cfg.AuditDir != "/var/log/nft-tui" {
 		t.Errorf("audit_dir = %v, want /var/log/nft-tui", cfg.AuditDir)

@@ -12,6 +12,7 @@
 
 # File-completion flags.
 complete -c nft-tui -o config -l config -r -F -d 'TOML config file path'
+complete -c nft-tui -o save-file -l save-file -r -F -d 'File the ruleset is loaded from at boot'
 complete -c nft-tui -o audit-dir -l audit-dir -r -a '(__fish_complete_directories)' -d 'Directory for committed nft scripts'
 
 # Value-set flags.
