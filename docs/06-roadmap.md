@@ -2,8 +2,8 @@
 
 Phased so each phase delivers a usable artefact, not just plumbing.
 
-> **v1.0 ready** — all phases below are shipped. See the foot of this file
-> for the [v1.0 release summary](#v10---ready).
+> **v1.0 is out** — phases 1–6 are shipped, see the
+> [v1.0 release summary](#v10--ready). Work is now on [v1.1](#v11--in-progress).
 
 ## Phase 1 — Design ✅ shipped
 
@@ -120,6 +120,24 @@ of the open items are blockers — they're polish, future-proofing,
 or features deliberately deferred (e.g., theme-driven dynamic
 colour tags, multi-host fanout — that one stays out).
 
+## v1.1 — in progress
+
+v1.1 is released once everything here is done.
+
+| #  | Item                                                                                  | Status  |
+|----|---------------------------------------------------------------------------------------|---------|
+| 0  | Commits roll back unless confirmed; an edit never hits another rule                    | in v1.0.8 |
+| 1  | Readable rules: NAT targets, named objects, marks, `fib`, … as nft prints them         | done    |
+| 2  | Edit sets and maps, starting with adding and removing elements                         | planned |
+| 3  | Manage chains and tables: create, delete, flush, change policy                         | planned |
+| 4  | Move, copy and disable rules; toggle a rule's counter                                  | planned |
+| 5  | Undo the last commit; browse history from the audit log                                | planned |
+| 6  | Save to `/etc/nftables.conf`, show when the live rules differ from it, and the diff    | planned |
+| 7  | Packet tracing (`nft monitor trace`)                                                   | planned |
+| 8  | Ruleset checks: unreachable, duplicate and never-hit rules, unused sets                | planned |
+| 9  | JSON output for `-dump`                                                                | planned |
+| 10 | Themes applied everywhere                                                              | planned |
+
 ## Out of roadmap (deferred or rejected)
 
 - Multi-host fanout. If you want to manage 50 routers from one terminal,
@@ -137,7 +155,7 @@ The Phase 1 risk register, with notes on how each one played out:
 |-------------------------------------------------|--------------------------------------------------------------------------|
 | `nft -j` schema changes between versions        | N/A — switched to netlink in Phase 2; no JSON dependency                 |
 | Polling `nft -j` is expensive on huge rulesets  | Netlink + monitor events + 2 s default. 50k-rule scan benchmarks at ~2 ms |
-| Bad commit locks user out over SSH              | Dead-man's switch fires after 60 s if not confirmed: restores since Phase 5.2, commits since v1.1 |
+| Bad commit locks user out over SSH              | Dead-man's switch fires after 60 s if not confirmed: restores since Phase 5.2, commits since v1.0.8 |
 | Form editor can't represent every nft feature   | Form covers common cases; F8 raw mode always available; unknown verbatim |
 | `tview` API churn                               | Pinned in `go.mod`; vendor on release if churn becomes a problem          |
 

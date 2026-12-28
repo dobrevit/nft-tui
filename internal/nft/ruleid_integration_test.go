@@ -114,7 +114,7 @@ func TestIntegration_StaleRuleIsNeverTouched(t *testing.T) {
 
 			change(t, h)
 			before := nftHandles(t)
-			if name != "deleted" && extractHandle(before, "handle "+strconv.FormatUint(h, 10)) != h {
+			if name != "deleted" && !strings.Contains(before, "accept # handle "+strconv.FormatUint(h, 10)+"\n") && !strings.Contains(before, `"keep" # handle `+strconv.FormatUint(h, 10)+"\n") {
 				t.Fatalf("handle %d is gone, so this proves nothing:\n%s", h, before)
 			}
 			for _, op := range ops {

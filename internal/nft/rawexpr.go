@@ -1,6 +1,7 @@
 package nft
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
@@ -32,12 +33,24 @@ type ruleKey struct {
 
 // rawRule is what we read of a rule ourselves.
 type rawRule struct {
-	exprs []string // expression names, in order
-	id    model.RuleID
+	exprs  []string // expression names, in order
+	id     model.RuleID
+	quotes int // see countQuotes
 }
 
-// nftaTableHandle is NFTA_TABLE_HANDLE, which x/sys/unix lacks.
-const nftaTableHandle = 4
+// Attributes x/sys/unix lacks.
+const (
+	nftaTableHandle   = 4  // NFTA_TABLE_HANDLE
+	nftaSetHandle     = 16 // NFTA_SET_HANDLE
+	nftaObjrefSetName = 4  // NFTA_OBJREF_SET_NAME
+)
+
+// setRefs says which attribute of an expression names a set.
+var setRefs = map[string]uint16{
+	"lookup": unix.NFTA_LOOKUP_SET,
+	"dynset": unix.NFTA_DYNSET_SET_NAME,
+	"objref": nftaObjrefSetName,
+}
 
 // decodedExprs are the expression names google/nftables decodes. Used
 // only to name the culprits; detection relies on the count.
@@ -57,45 +70,63 @@ func dumpRules() (map[ruleKey]rawRule, error) {
 	}
 	defer func() { _ = c.Close() }()
 
-	type tableKey struct {
-		family model.Family
-		name   string
-	}
-	tables := map[tableKey]uint64{}
-	msgs, err := dump(c, unix.NFT_MSG_GETTABLE)
+	tables, err := dumpHandles(c, unix.NFT_MSG_GETTABLE, 0, unix.NFTA_TABLE_NAME, nftaTableHandle)
 	if err != nil {
 		return nil, fmt.Errorf("dump tables: %w", err)
 	}
-	for _, m := range msgs {
-		var (
-			name   string
-			handle uint64
-		)
-		family, err := decode(m.Data, func(ad *netlink.AttributeDecoder) {
-			switch ad.Type() {
-			case unix.NFTA_TABLE_NAME:
-				name = ad.String()
-			case nftaTableHandle:
-				handle = ad.Uint64()
-			}
-		})
-		if err != nil {
-			return nil, fmt.Errorf("decode table: %w", err)
-		}
-		tables[tableKey{family, name}] = handle
+	sets, err := dumpHandles(c, unix.NFT_MSG_GETSET, unix.NFTA_SET_TABLE, unix.NFTA_SET_NAME, nftaSetHandle)
+	if err != nil {
+		return nil, fmt.Errorf("dump sets: %w", err)
 	}
-
-	if msgs, err = dump(c, unix.NFT_MSG_GETRULE); err != nil {
+	msgs, err := dump(c, unix.NFT_MSG_GETRULE)
+	if err != nil {
 		return nil, fmt.Errorf("dump rules: %w", err)
 	}
 	out := make(map[ruleKey]rawRule, len(msgs))
 	for _, m := range msgs {
-		key, rule, err := parseRule(m.Data)
+		key, rule, err := parseRule(m.Data, sets)
 		if err != nil {
 			return nil, fmt.Errorf("decode rule: %w", err)
 		}
-		rule.id.Table = tables[tableKey{key.family, key.table}]
+		rule.id.Table = tables[objectKey{key.family, "", key.table}]
 		out[key] = rule
+	}
+	return out, nil
+}
+
+// objectKey locates a table (with table empty) or an object in one.
+type objectKey struct {
+	family      model.Family
+	table, name string
+}
+
+// dumpHandles returns the kernel's handles of all tables or sets.
+func dumpHandles(c *netlink.Conn, msgType, tableAttr, nameAttr, handleAttr uint16) (map[objectKey]uint64, error) {
+	msgs, err := dump(c, msgType)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[objectKey]uint64, len(msgs))
+	for _, m := range msgs {
+		var (
+			key    objectKey
+			handle uint64
+		)
+		family, err := decode(m.Data, func(ad *netlink.AttributeDecoder) {
+			switch ad.Type() {
+			case nameAttr:
+				key.name = ad.String()
+			case handleAttr:
+				handle = ad.Uint64()
+			case tableAttr:
+				key.table = ad.String()
+			}
+		})
+		if err != nil {
+			return nil, err
+		}
+		key.family = family
+		out[key] = handle
 	}
 	return out, nil
 }
@@ -128,9 +159,10 @@ func decode(data []byte, attr func(*netlink.AttributeDecoder)) (model.Family, er
 	return model.Family(familyName(nftables.TableFamily(data[0]))), ad.Err()
 }
 
-func parseRule(data []byte) (ruleKey, rawRule, error) {
+func parseRule(data []byte, sets map[objectKey]uint64) (ruleKey, rawRule, error) {
 	var (
 		key  ruleKey
+		used []string // sets
 		rule rawRule
 		sum  = sha256.New()
 	)
@@ -166,7 +198,20 @@ func parseRule(data []byte) (ruleKey, rawRule, error) {
 							}
 						}
 						rule.exprs = append(rule.exprs, name)
-						data, err := withoutState(name, data)
+						rule.quotes += countQuotes(data)
+						set, err := setName(name, data)
+						if err != nil {
+							return err
+						}
+						if set != "" {
+							used = append(used, set)
+							if name == "objref" {
+								// The set holds object names, which
+								// the library doesn't show us.
+								rule.quotes += 2
+							}
+						}
+						data, err = withoutState(name, data)
 						add([]byte(name))
 						add(data)
 						return err
@@ -177,8 +222,50 @@ func parseRule(data []byte) (ruleKey, rawRule, error) {
 		}
 	})
 	key.family = family
+	// The kernel reuses the names of anonymous sets, so `{ 1, 2 }` and
+	// `{ 5, 6 }` can both be __set0. Their handles it doesn't reuse.
+	for _, name := range used {
+		add(binary.BigEndian.AppendUint64(nil, sets[objectKey{key.family, key.table, name}]))
+	}
 	sum.Sum(rule.id.Sum[:0])
 	return key, rule, err
+}
+
+// setName returns the set an expression uses, or "".
+func setName(expr string, data []byte) (string, error) {
+	attr, ok := setRefs[expr]
+	if !ok {
+		return "", nil
+	}
+	ad, err := netlink.NewAttributeDecoder(data)
+	if err != nil {
+		return "", err
+	}
+	for ad.Next() {
+		if ad.Type() == attr {
+			return ad.String(), nil
+		}
+	}
+	return "", ad.Err()
+}
+
+// countQuotes counts the quotes in strings within data, which nft prints
+// without escaping. A line break followed by the indentation of a rule
+// counts as one, since it has the same effect: what's before it is cut
+// off. Data is mostly binary, so an address such as 34.97.98.99 is
+// counted too, but no string is missed.
+func countQuotes(data []byte) int {
+	text := func(i int) bool { return i >= 0 && i < len(data) && data[i] >= ' ' && data[i] != 0x7f }
+	n := 0
+	for i, b := range data {
+		if b == '"' && (text(i-1) || text(i+1)) {
+			n++
+		}
+	}
+	if bytes.Contains(data, []byte("\n\t\t")) {
+		n++
+	}
+	return n
 }
 
 // withoutState strips from an expression's attributes what traffic

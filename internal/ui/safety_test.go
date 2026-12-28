@@ -43,6 +43,11 @@ func TestEditUntouchedRuleIsIdentity(t *testing.T) {
 		form bool
 	}{
 		{model.Rule{NFT: `iifname "eth0" tcp dport 22 counter packets 5 bytes 9 accept`, IIfName: "eth0", Proto: "tcp", DPort: "22", Verdict: "accept", Counter: model.Counter{Present: true}}, true},
+		{model.Rule{NFT: `ct state established,related accept`, CTState: "{ established, related }", Verdict: "accept"}, true},
+		{model.Rule{NFT: `ct state { new, established } accept`, CTState: "{ new, established }", Verdict: "accept"}, true},
+		{model.Rule{NFT: `ct state new,untracked accept`, CTState: "{ new, untracked }", Verdict: "accept"}, false},
+		{model.Rule{NFT: `ct state != established,related drop`, CTState: "!= { established, related }", Verdict: "drop"}, false},
+		{model.Rule{NFT: `tcp dport 80 dnat to 10.0.0.2:8080`, Proto: "tcp", DPort: "80", Verdict: "dnat"}, false},
 		{model.Rule{NFT: `ip saddr != 10.0.0.0/8 drop`, SAddr: "!= 10.0.0.0/8", Verdict: "drop"}, true},
 		{model.Rule{NFT: `ip saddr @blocklist log prefix "x" drop`, Verdict: "drop"}, false},
 		{model.Rule{NFT: `limit rate 10/second accept`, Verdict: "accept"}, false},

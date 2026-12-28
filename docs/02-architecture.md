@@ -71,6 +71,22 @@ but does **not** ship a textual `nft` renderer. We own the renderer:
 syntax. Unrecognised expressions fall back to a typed placeholder
 (`<expr:bitwise>`) so we never lie about what's in the kernel.
 
+**Amended (v1.1): rule text comes from `nft` when it is installed.** Our
+renderer never caught up with nft, and a rule shown with placeholders can't be
+edited. `internal/nft/nfttext.go` runs `nft -a -s -t list table` and pairs the
+lines with the netlink rules by handle. Netlink stays the authority on which
+rules exist and on counters, and supplies the table columns.
+
+- nft runs only for tables with a rule we haven't seen before (by `RuleID`),
+  or one naming an interface after the interfaces changed; not on every tick.
+- The rules are dumped again after nft ran. Text is used only for a rule that
+  was the same before and after.
+- nft doesn't escape names, prefixes and comments, so its output can be made to
+  lie. A listing with a handle too many or listed twice is rejected as a whole,
+  and a rule whose strings could pass for syntax is rejected on its own.
+- Whatever is rejected, and everything if nft is missing or fails, is shown by
+  our renderer as before. Problems go to `-log-file`.
+
 ### Read
 
 - Subscribe / list via `github.com/google/nftables`.

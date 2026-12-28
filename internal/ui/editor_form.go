@@ -99,10 +99,20 @@ var (
 
 var counterValues = regexp.MustCompile(`\bcounter packets \d+ bytes \d+`)
 
+// ctStates matches a list of states, as nft prints it or as a set. A
+// packet has exactly one state, so the two mean the same.
+var ctStates = regexp.MustCompile(`\bct state (?:\{ ([a-z, ]+) \}|([a-z]+(?:,[a-z]+)+))`)
+
 // normaliseBody strips what may differ between two spellings of the same
-// rule: surrounding space and live counter values.
+// rule: surrounding space, live counter values and how states are listed.
 func normaliseBody(body string) string {
-	return counterValues.ReplaceAllString(strings.TrimSpace(body), "counter")
+	body = counterValues.ReplaceAllString(strings.TrimSpace(body), "counter")
+	return ctStates.ReplaceAllStringFunc(body, func(s string) string {
+		m := ctStates.FindStringSubmatch(s)
+		states := strings.Split(strings.ReplaceAll(m[1]+m[2], " ", ""), ",")
+		slices.Sort(states)
+		return "ct state " + strings.Join(states, ",")
+	})
 }
 
 // formCanExpress reports whether the form, loaded from r, would write
@@ -111,7 +121,7 @@ func formCanExpress(r *model.Rule, body string) bool {
 	ff := formFieldsFromRule(r)
 	return slices.Contains(formProtos, ff.proto) &&
 		slices.Contains(formVerdicts, ff.verdict) &&
-		ff.regenerateBody() == normaliseBody(body)
+		normaliseBody(ff.regenerateBody()) == normaliseBody(body)
 }
 
 // nftQuote quotes s for nft, which has no escape sequences: %q would
@@ -188,7 +198,7 @@ func (f *formFields) protoClauses() []string {
 	return parts
 }
 
-// ctStateClause renders the `ct state { … }` match from the bound
+// ctStateClause renders the `ct state …` match from the bound
 // checkboxes. Returns "" if nothing is selected.
 func (f *formFields) ctStateClause() string {
 	var on []string
@@ -197,14 +207,10 @@ func (f *formFields) ctStateClause() string {
 			on = append(on, ctStateLabels[i])
 		}
 	}
-	switch len(on) {
-	case 0:
+	if len(on) == 0 {
 		return ""
-	case 1:
-		return "ct state " + on[0]
-	default:
-		return "ct state { " + strings.Join(on, ", ") + " }"
 	}
+	return "ct state " + strings.Join(on, ",")
 }
 
 // buildEditorForm constructs the tview.Form whose changes feed

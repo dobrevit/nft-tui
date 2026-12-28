@@ -55,7 +55,7 @@ func TestConvertRuleSanitisesComment(t *testing.T) {
 		Exprs:    []expr.Any{&expr.Verdict{Kind: expr.VerdictAccept}},
 		UserData: userdata.Append(nil, userdata.TypeComment, []byte("a\"\nflush ruleset\x1b[2J\x00")),
 	}
-	got := convertRule(r, ch, nil, "").NFT
+	got := convertRule(r, ch, nil, "", "", 0).NFT
 	if want := `accept comment "a'flush ruleset[2J"`; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
@@ -66,15 +66,15 @@ func TestConvertRuleMissingExprs(t *testing.T) {
 	tb := &nftables.Table{Family: nftables.TableFamilyINet, Name: "t"}
 	r := &nftables.Rule{Table: tb, Handle: 7, Exprs: []expr.Any{&expr.Verdict{Kind: expr.VerdictAccept}}}
 	id := model.RuleID{Table: 1}
-	if got := missingExprs(rawRule{[]string{"immediate"}, id}, r); got != "" {
+	if got := missingExprs(rawRule{exprs: []string{"immediate"}, id: id}, r); got != "" {
 		t.Errorf("complete rule reported %q", got)
 	}
-	m := missingExprs(rawRule{[]string{"socket", "immediate"}, id}, r)
+	m := missingExprs(rawRule{exprs: []string{"socket", "immediate"}, id: id}, r)
 	if m != "<expr:unsupported socket>" {
 		t.Errorf("got %q", m)
 	}
 	ch := &model.Chain{Table: &model.Table{Family: model.FamilyINet, Name: "t"}, Name: "c"}
-	if mr := convertRule(r, ch, nil, m); !mr.HasUnknownExpr || !strings.HasPrefix(mr.NFT, m) {
+	if mr := convertRule(r, ch, nil, m, "", 0); !mr.HasUnknownExpr || !strings.HasPrefix(mr.NFT, m) {
 		t.Errorf("got %q unknown=%v", mr.NFT, mr.HasUnknownExpr)
 	}
 }
