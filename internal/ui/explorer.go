@@ -189,7 +189,8 @@ type Explorer struct {
 	saveBoot      string // why the file isn't loaded at boot
 	saveRun       int    // counts reads, to drop the result of old ones
 
-	trace tracePage
+	checks checksPage
+	trace  tracePage
 	// tracing is set while our table for tracing may exist.
 	tracing atomic.Bool
 
@@ -379,6 +380,9 @@ func (e *Explorer) applyRuleset(rs *model.Ruleset) {
 
 	if structural {
 		e.rebuildPreservingSelection(rs)
+		if front, _ := e.pages.GetFrontPage(); front == "checks" {
+			e.runChecks() // the findings were about the old one
+		}
 		return
 	}
 
@@ -624,6 +628,7 @@ func (e *Explorer) build() {
 		AddPage("history", e.buildHistoryPage(), true, false).
 		AddPage("saved", e.buildSavedPage(), true, false).
 		AddPage("confirm-save", e.buildSaveConfirm(), false, false).
+		AddPage("checks", e.buildChecksPage(), true, false).
 		AddPage("trace", e.buildTracePage(), true, false).
 		AddPage("diff", e.buildDiffPage(), true, false).
 		AddPage("monitor", e.buildMonitorPage(), true, false).
@@ -863,6 +868,9 @@ func (e *Explorer) handleKey(ev *tcell.EventKey) *tcell.EventKey {
 		return nil
 	case 'W':
 		e.openSaved()
+		return nil
+	case 'L':
+		e.openChecks()
 		return nil
 	case 'T':
 		e.openTrace()

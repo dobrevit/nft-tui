@@ -495,14 +495,7 @@ func (e *Explorer) jumpToStep(i int) {
 		return
 	}
 	e.closeTrace()
-	if e.filter != "" { // it might hide the rule
-		e.filterInput.SetText("")
-		e.filter = ""
-	}
-	e.jumpToChain(chain)
-	if rule != nil {
-		e.selectRule(rule)
-	}
+	e.goTo(chain, rule)
 }
 
 func (e *Explorer) setTraceHint(text string) { e.trace.hint.SetText(text).ScrollToBeginning() }

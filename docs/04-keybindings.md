@@ -22,6 +22,7 @@ in `man nft-tui`.
 | `Z`       | Undo the last commit                         |
 | `H`       | History of commits                           |
 | `W`       | Compare with the saved ruleset, and save     |
+| `L`       | Check the ruleset for rules and sets that do nothing |
 | `T`       | Trace packets through the rules              |
 | `c`       | Cycle rule-list column preset                |
 
@@ -165,6 +166,40 @@ the file that is loaded at boot: `/etc/nftables.conf`, or the one given with
   own, to see that the result is the same. That needs `CAP_SYS_ADMIN`.
 - The page warns if `nftables.service` isn't enabled, and if the rules name
   interfaces that have to exist when the file is loaded.
+
+## Ruleset checks
+
+`L` lists what in the live ruleset does nothing, and why:
+
+| Found          | Meaning                                                        |
+|----------------|----------------------------------------------------------------|
+| `never runs`   | An earlier rule takes every packet that this one matches, and does something else with it. Often a mistake in the order |
+| `redundant`    | The same, but the earlier rule has the same verdict            |
+| `repeated`     | The same rule is in the chain twice                            |
+| `unused chain` | No base chain leads there                                      |
+| `unused set`   | No rule uses this set or map                                   |
+| `no hits`      | The rule has a counter, which is still zero                    |
+
+| Key       | Action                                                      |
+|-----------|-------------------------------------------------------------|
+| `Enter`   | Go to the rule, chain or set                                |
+| `b`       | Go to the earlier rule that is the reason                   |
+| `Space`   | Hide or show the rules without hits                         |
+| `Tab`     | Switch between the list and the explanation                 |
+| `Esc`     | Back                                                        |
+
+- The checks know addresses, networks, ports, ranges, lists, interfaces with
+  wildcards, connection states and more: `ip saddr 10.0.0.0/8 drop` makes
+  `ip saddr 10.1.2.3 tcp dport 22 accept` a rule that never runs. They also
+  follow jumps, and notice when a rule in between changes a mark or a set.
+- They would rather miss something than report a rule that has an effect.
+  Rules with rate limits, `ct count`, iptables extensions and other things
+  they don't analyse aren't blamed for anything. They don't notice if several
+  earlier rules together take all packets, or one in another chain.
+- `no hits` may just mean that it hasn't happened yet. Counters start at zero
+  when the ruleset is loaded. Rules without a counter can't be judged; `C`
+  adds one.
+- Nothing is changed. To remove a rule, go there and press `d`.
 
 ## Packet tracing
 

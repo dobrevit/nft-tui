@@ -51,6 +51,10 @@ const helpText = `[::b]nft-tui — keybindings[::-]
     H         history of commits; Enter there undoes one
     W         compare with the saved ruleset (/etc/nftables.conf), save
 
+  [yellow]Ruleset checks[-]
+    L         rules that never run, redundant and repeated ones, unused
+              chains and sets, and rules without hits; Enter goes there
+
   [yellow]Packet tracing[-]
     T         pick packets with a filter such as "tcp dport 22", and see
               which rules they meet and what becomes of them; Enter
