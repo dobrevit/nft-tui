@@ -167,6 +167,8 @@ type Explorer struct {
 	currentChain *model.Chain
 	// currentSet is the same for sets. At most one of the two is set.
 	currentSet *model.Set
+	// copied is the rule that putRule inserts, without counter values.
+	copied *model.Rule
 	// currentTable is set if a table itself is selected.
 	currentTable *model.Table
 
@@ -348,6 +350,7 @@ func (e *Explorer) applyRuleset(rs *model.Ruleset) {
 	for k, old := range e.ruleIdx {
 		if nr, ok := newRules[k]; ok {
 			old.MergeCountersFrom(nr)
+			old.NFT = nr.NFT // has the counters, too
 		}
 	}
 	for i, t := range e.rs.Tables {
@@ -778,6 +781,21 @@ func (e *Explorer) handleKey(ev *tcell.EventKey) *tcell.EventKey {
 			e.setStatus("[yellow]no rule selected — `O` inserts before the highlighted rule[-]")
 		}
 		return nil
+	case 'J':
+		e.moveRule(1)
+		return nil
+	case 'K':
+		e.moveRule(-1)
+		return nil
+	case 'p':
+		e.putRule()
+		return nil
+	case 't':
+		e.toggleRule()
+		return nil
+	case 'C':
+		e.toggleCounter()
+		return nil
 	case 'n':
 		e.openNewObject()
 		return nil
@@ -843,12 +861,13 @@ func (e *Explorer) yankSelectedRule() {
 		e.setStatus("[yellow]no rule selected to yank[-]")
 		return
 	}
+	e.copyRule(r)
 	if err := yankToTerminal(r.NFT); err != nil {
 		e.setStatus("[red]yank failed: " + esc(err.Error()) + "[-]")
 		return
 	}
 	e.setStatus(fmt.Sprintf(
-		"yanked rule #%d (%d bytes) — paste into your editor / config repo",
+		"yanked rule #%d (%d bytes) — p puts a copy after another rule; or paste it elsewhere",
 		r.Handle, len(r.NFT)))
 }
 
@@ -900,6 +919,11 @@ func (e *Explorer) stageDeleteSelected() {
 		e.setStatus("[yellow]no rule selected to delete[-]")
 		return
 	}
+	if fate := e.fate(r); fate != "" {
+		e.notify(fmt.Sprintf("[yellow]rule #%d is %s already[-]", r.Handle, fate))
+		return
+	}
+	e.forgetChanges(r)
 	e.stage(&staged.DeleteRule{
 		Family: r.Chain.Table.Family,
 		Table:  r.Chain.Table.Name,
@@ -907,6 +931,7 @@ func (e *Explorer) stageDeleteSelected() {
 		Handle: r.Handle,
 		RuleID: r.ID,
 	})
+	e.refreshDetail()
 	e.refreshStatusBar(e.rs.FetchedAt)
 	e.setStatus(fmt.Sprintf(
 		"staged delete of rule #%d in %s %s %s — D to review, F3 dry-run, F2 commit",
@@ -953,6 +978,11 @@ func (e *Explorer) onTreeChange(node *tview.TreeNode) {
 
 func (e *Explorer) showChain(c *model.Chain) {
 	e.detail.SwitchToPage("rules")
+	// The cursor stays on the rule it is on, wherever that goes.
+	selected := (*model.Rule)(nil)
+	if r := e.selectedRule(); r != nil && chainRef(r.Chain) == chainRef(c) {
+		selected = r
+	}
 	e.rules.Clear()
 
 	title := fmt.Sprintf(" %s %s › %s ", c.Table.Family, c.Table.Name, c.Name)
@@ -980,7 +1010,8 @@ func (e *Explorer) showChain(c *model.Chain) {
 	// about what the firewall does) and the filter doesn't have to
 	// understand sort state.
 	e.displayedRules = e.displayedRules[:0]
-	for _, r := range c.Rules {
+	order, moved, _ := e.stagedOrder(c)
+	for _, r := range order {
 		if !ruleMatches(r, e.filter) {
 			continue
 		}
@@ -988,8 +1019,17 @@ func (e *Explorer) showChain(c *model.Chain) {
 	}
 	e.sortDisplayedRules()
 	for i, r := range e.displayedRules {
+		mark, color, marked := e.rowMark(r, moved)
 		for col, spec := range cols.columns {
-			e.rules.SetCell(i+1, col, dataCell(esc(spec.value(r))))
+			cell := dataCell(esc(mark + spec.value(r)))
+			if marked {
+				cell.SetTextColor(color)
+			}
+			e.rules.SetCell(i+1, col, cell)
+			mark = ""
+		}
+		if selected != nil && picked(r) == picked(selected) {
+			e.rules.Select(i+1, 0)
 		}
 	}
 

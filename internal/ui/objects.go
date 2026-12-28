@@ -185,38 +185,11 @@ func (e *Explorer) usersOf(t *model.Table, match func(words []string, i int) boo
 	ops := e.staged.Ops()
 	// gone reports whether a staged op removes what the others describe.
 	gone := func(test func(staged.Op) bool) bool { return slices.ContainsFunc(ops, test) }
-	in := func(op staged.Op) bool {
-		family, table, _ := op.Target()
-		return family == t.Family && table == t.Name
-	}
 
 	var out []string
 	for _, c := range t.Chains {
-		if gone(func(op staged.Op) bool {
-			_, _, chain := op.Target()
-			_, ok := op.(staged.ContentsOp)
-			return ok && in(op) && (chain == "" || chain == c.Name)
-		}) {
-			continue
-		}
 		for _, r := range c.Rules {
-			text := r.NFT
-			for _, op := range ops {
-				ref, ok := op.(staged.RuleOp)
-				if !ok || !in(op) {
-					continue
-				}
-				if handle, _ := ref.Rule(); handle != r.Handle {
-					continue
-				}
-				switch op := op.(type) {
-				case *staged.DeleteRule:
-					text = ""
-				case *staged.ReplaceRule:
-					text = op.Body
-				}
-			}
-			if uses(text) {
+			if text, _, _ := e.stagedText(r); e.fate(r) == "" && uses(text) {
 				out = append(out, fmt.Sprintf("rule %s #%d", c.Name, r.Handle))
 			}
 		}

@@ -36,7 +36,7 @@ func TestStaleOps(t *testing.T) {
 	if got := staleOps(append([]staged.RuleOp{ok}, bad...), live); !slices.Equal(got, bad) {
 		t.Errorf("got %d stale ops, want %d: %v", len(got), len(bad), got)
 	}
-	err := error(&StaleRuleError{bad[:1]})
+	err := error(&StaleRuleError{Ops: bad[:1]})
 	if !strings.Contains(err.Error(), "inet t c: handle 7") || !errors.As(err, new(*StaleRuleError)) {
 		t.Errorf("unhelpful error %q", err)
 	}

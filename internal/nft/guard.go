@@ -204,6 +204,13 @@ func freeText(op staged.Op) string {
 	switch op := op.(type) {
 	case *staged.ReplaceElement:
 		return op.New
+	case *staged.MoveRules:
+		var b strings.Builder
+		for i := range op.Moves {
+			m := &op.Moves[i]
+			b.WriteString(m.Body + " " + m.Comment + " ")
+		}
+		return b.String()
 	case *staged.CreateTable, *staged.DeleteTable, *staged.FlushTable,
 		*staged.CreateChain, *staged.DeleteChain, *staged.FlushChain, *staged.SetPolicy,
 		*staged.CreateSet, *staged.DeleteSet, *staged.FlushSet:

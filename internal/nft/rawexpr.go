@@ -291,15 +291,24 @@ func withoutState(name string, data []byte) ([]byte, error) {
 
 // StaleRuleError reports staged ops whose rule is not, or no longer, the
 // one the operator picked.
-type StaleRuleError struct{ Ops []staged.RuleOp }
+type StaleRuleError struct {
+	Ops  []staged.RuleOp
+	live map[ruleKey]rawRule
+}
+
+// stale returns the rules op refers to that are not in e.live.
+func (e *StaleRuleError) stale(op staged.RuleOp) []staged.PickedRule {
+	return slices.DeleteFunc(op.Rules(), func(r staged.PickedRule) bool { return isLive(op, r, e.live) })
+}
 
 func (e *StaleRuleError) Error() string {
 	var b strings.Builder
 	b.WriteString("the ruleset has changed underneath the staged edits; unstage and redo:")
 	for _, op := range e.Ops {
 		family, table, chain := op.Target()
-		handle, _ := op.Rule()
-		fmt.Fprintf(&b, "\n  %s %s %s: handle %d is not the rule you picked any more", family, table, chain, handle)
+		for _, r := range e.stale(op) {
+			fmt.Fprintf(&b, "\n  %s %s %s: handle %d is not the rule you picked any more", family, table, chain, r.Handle)
+		}
 	}
 	return b.String()
 }
@@ -331,7 +340,7 @@ func checkRules(ops []staged.Op) error {
 		return fmt.Errorf("check staged rules: %w", err)
 	}
 	if stale := staleOps(refs, live); len(stale) > 0 {
-		return &StaleRuleError{stale}
+		return &StaleRuleError{stale, live}
 	}
 	for _, op := range contents {
 		family, table, chain := op.Target()
@@ -358,11 +367,15 @@ func (e *StaleContentsError) Error() string {
 
 func staleOps(refs []staged.RuleOp, live map[ruleKey]rawRule) []staged.RuleOp {
 	return slices.DeleteFunc(refs, func(op staged.RuleOp) bool {
-		family, table, _ := op.Target()
-		handle, want := op.Rule()
-		got, ok := live[ruleKey{family, table, handle}]
-		return ok && got.id == want && want != model.RuleID{}
+		return !slices.ContainsFunc(op.Rules(), func(r staged.PickedRule) bool { return !isLive(op, r, live) })
 	})
+}
+
+// isLive reports whether r, which op refers to, still exists.
+func isLive(op staged.Op, r staged.PickedRule, live map[ruleKey]rawRule) bool {
+	family, table, _ := op.Target()
+	got, ok := live[ruleKey{family, table, r.Handle}]
+	return ok && got.id == r.ID && r.ID != model.RuleID{}
 }
 
 // missingExprs compares what the kernel holds for a rule with what the

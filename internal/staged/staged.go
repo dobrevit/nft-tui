@@ -20,6 +20,7 @@ package staged
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/dobrevit/nft-tui/internal/model"
@@ -40,12 +41,12 @@ type Op interface {
 	Target() (family model.Family, table, chain string)
 }
 
-// RuleOp is an Op that names an existing rule by its handle.
+// RuleOp is an Op that names existing rules by their handles.
 type RuleOp interface {
 	Op
-	// Rule returns that handle, and the identity of the rule the
-	// operator picked. The op must not be applied to any other.
-	Rule() (handle uint64, id model.RuleID)
+	// Rules returns those handles, and the identity of the rules the
+	// operator picked. The op must not be applied to any others.
+	Rules() []PickedRule
 }
 
 // ChangeList is an ordered set of staged operations.
@@ -74,6 +75,11 @@ func (c *ChangeList) Pop() (Op, bool) {
 	last := c.ops[len(c.ops)-1]
 	c.ops = c.ops[:len(c.ops)-1]
 	return last, true
+}
+
+// Remove removes op, which is compared by identity.
+func (c *ChangeList) Remove(op Op) {
+	c.ops = slices.DeleteFunc(c.Ops(), func(o Op) bool { return o == op })
 }
 
 // Clear removes all staged ops.
@@ -169,7 +175,8 @@ func (o *InsertRule) Target() (family model.Family, table, chain string) {
 	return o.Family, o.Table, o.Chain
 }
 
-func (o *InsertRule) Rule() (handle uint64, id model.RuleID) { return o.Position, o.RuleID }
+// Rules implements RuleOp.
+func (o *InsertRule) Rules() []PickedRule { return []PickedRule{{o.Position, o.RuleID}} }
 
 // DeleteRule removes a rule identified by its kernel handle.
 type DeleteRule struct {
@@ -195,7 +202,8 @@ func (o *DeleteRule) Target() (family model.Family, table, chain string) {
 	return o.Family, o.Table, o.Chain
 }
 
-func (o *DeleteRule) Rule() (handle uint64, id model.RuleID) { return o.Handle, o.RuleID }
+// Rules implements RuleOp.
+func (o *DeleteRule) Rules() []PickedRule { return []PickedRule{{o.Handle, o.RuleID}} }
 
 // ReplaceRule overwrites the body of a rule, preserving its handle.
 type ReplaceRule struct {
@@ -223,7 +231,11 @@ func (o *ReplaceRule) Target() (family model.Family, table, chain string) {
 	return o.Family, o.Table, o.Chain
 }
 
-func (o *ReplaceRule) Rule() (handle uint64, id model.RuleID) { return o.Handle, o.RuleID }
+// Rules implements RuleOp.
+func (o *ReplaceRule) Rules() []PickedRule { return []PickedRule{{o.Handle, o.RuleID}} }
+
+// ChainOf returns the chain the rule is in.
+func (o *ReplaceRule) ChainOf() ChainRef { return ChainRef{o.Family, o.Table, o.Chain} }
 
 // fmtComment returns ` comment "X"` for non-empty c, "" otherwise. The
 // leading space is part of the return value so callers can concatenate

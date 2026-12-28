@@ -36,6 +36,10 @@ const helpText = `[::b]nft-tui — keybindings[::-]
     o / O     insert after / before the selected rule
     e         edit (replace) the selected rule
     d         stage a delete of the selected rule
+    J / K     move the selected rule down / up
+    t         disable the selected rule / enable it again
+    C         add / remove the selected rule's counter
+    y, p      copy a rule, put the copy after the selected rule
               with a set or map selected, a / e / d / y act on its
               elements; a takes a pasted list
     n         create a table, chain, set or map

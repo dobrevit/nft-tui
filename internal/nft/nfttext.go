@@ -222,7 +222,7 @@ func nftBody(text, comment string, exprs []expr.Any, quotes int) (body string, o
 	var (
 		out   []string
 		depth int
-		words = splitQuoted(text)
+		words = Words(text)
 	)
 	for i, w := range words {
 		out = append(out, w)
@@ -255,7 +255,7 @@ func nftBody(text, comment string, exprs []expr.Any, quotes int) (body string, o
 // finalStatement returns the statement in body that settles a packet's
 // fate without being a verdict to the kernel, for the verdict column.
 func finalStatement(body string) string {
-	words := splitQuoted(body)
+	words := Words(body)
 	for i, w := range words {
 		switch w {
 		case "masquerade", "redirect", "reject", "queue":
@@ -280,8 +280,8 @@ func isComparison(w string) bool {
 	return false
 }
 
-// splitQuoted is strings.Fields, but keeps quoted strings in one piece.
-func splitQuoted(s string) []string {
+// Words is strings.Fields, but keeps quoted strings in one piece.
+func Words(s string) []string {
 	var (
 		words  []string
 		start  = -1

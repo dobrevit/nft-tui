@@ -57,7 +57,22 @@ be added to a new chain once it is committed.
 | `o` / `O` | Insert AFTER / BEFORE the selected rule             |
 | `e`       | Edit (replace) the selected rule                    |
 | `d`       | Stage a delete of the selected rule                 |
-| `y`       | Yank canonical `nft` syntax via OSC 52              |
+| `J` / `K` | Move the selected rule down / up in its chain       |
+| `t`       | Disable the selected rule, or enable it again       |
+| `C`       | Give the selected rule a counter, or remove it      |
+| `y`       | Copy the rule, also to the clipboard via OSC 52     |
+| `p`       | Put the copied rule after the selected one, in any chain, by way of the editor |
+
+The list shows rules in the order they will have. Marks tell what is staged:
+`↕` moved, `~` changed, `-` deleted; `off` is a disabled rule.
+
+nft has no way to disable a rule, so `t` puts `iifname "nft-tui:off"` in front
+of it. No interface can have that name, so the rule matches nothing, but keeps
+its place and its counter, also in a saved ruleset.
+
+Moving a rule deletes it and adds it elsewhere in one transaction. Its counter
+is written back as it was when you staged the move; quotas and rate limits
+start over.
 
 ## Set or map (right pane, requires `--write` for edits)
 

@@ -41,6 +41,9 @@ follow-ups.
 - **Edit sets and maps**: with a set selected, `a` adds elements (type or paste
   a list), `e` changes one, `d` deletes. Mistyped addresses are caught before
   nft would look them up in the DNS
+- **Move, copy and disable rules**: `J`/`K` move a rule down or up, with the list
+  showing the new order before you commit; `y` and `p` copy one, `t` disables it
+  in place, `C` adds or removes its counter
 - **Manage tables, chains, sets and maps**: `n` creates one, `X` deletes and
   `F` flushes what is selected in the tree, `P` switches a base chain between
   accept and drop. Nothing that is still in use is deleted, and nor are rules

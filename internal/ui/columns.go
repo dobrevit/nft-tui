@@ -69,6 +69,9 @@ func LookupColumnPreset(name string) int {
 	return -1
 }
 
+// offName is the interface in model.OffMark.
+var offName = strings.Trim(strings.TrimPrefix(model.OffMark, "iifname "), `"`)
+
 // --- column definitions ----------------------------------------------------
 
 var (
@@ -86,7 +89,7 @@ var (
 	}
 	colIIF = columnSpec{
 		header: "IIF",
-		value:  func(r *model.Rule) string { return blankDash(r.IIfName) },
+		value:  func(r *model.Rule) string { return blankDash(strings.TrimPrefix(r.IIfName, offName)) },
 	}
 	colOIF = columnSpec{
 		header: "OIF",
@@ -122,6 +125,6 @@ var (
 	}
 	colRule = columnSpec{
 		header: "RULE",
-		value:  func(r *model.Rule) string { return truncate(r.NFT, 80) },
+		value:  func(r *model.Rule) string { return truncate(strings.TrimPrefix(r.NFT, model.OffMark+" "), 80) },
 	}
 )
