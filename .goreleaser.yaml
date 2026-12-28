@@ -19,7 +19,8 @@ project_name: nft-tui
 
 before:
   hooks:
-    - go mod tidy
+    # verify, not tidy: a release must build what was reviewed.
+    - go mod verify
 
 builds:
   - id: nft-tui

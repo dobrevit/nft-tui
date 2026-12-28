@@ -49,8 +49,8 @@ test:
 # `unshare -rn` which gives a fake-root user/net namespace without
 # any actual privilege escalation.
 integration:
-	go test -tags=integration -c -o /tmp/nft-integration ./internal/nft
-	unshare -rn /tmp/nft-integration -test.v -test.run=Integration
+	go test -tags=integration -c -o nft-integration ./internal/nft
+	unshare -rn ./nft-integration -test.v -test.run=Integration
 
 vet:
 	go vet ./...
@@ -74,4 +74,4 @@ man:
 
 clean:
 	rm -f nft-tui
-	rm -f /tmp/nft-integration
+	rm -f nft-integration

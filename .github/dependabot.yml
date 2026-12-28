@@ -2,7 +2,8 @@
 #
 # - Go modules: weekly, grouped by minor/patch so a tide of small
 #   bumps lands as one PR instead of N.
-# - GitHub Actions: weekly, grouped — we pin uses: at @vN.
+# - GitHub Actions: weekly, grouped — we pin uses: to a commit
+#   SHA with the version in a comment; dependabot updates both.
 #
 # Major-version bumps still come through as their own PR so a human
 # eyeballs the breaking change before it lands.
@@ -49,3 +50,16 @@ updates:
         update-types:
           - 'minor'
           - 'patch'
+
+  - package-ecosystem: docker
+    directory: '/'
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: Europe/London
+    labels:
+      - 'dependencies'
+      - 'chore'
+    commit-message:
+      prefix: 'chore(docker)'

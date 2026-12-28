@@ -1,5 +1,6 @@
 # build artefact
 /nft-tui
+/nft-integration
 
 # Go scratch
 *.out
