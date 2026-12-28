@@ -65,11 +65,11 @@ func TestConvertRuleSanitisesComment(t *testing.T) {
 func TestConvertRuleMissingExprs(t *testing.T) {
 	tb := &nftables.Table{Family: nftables.TableFamilyINet, Name: "t"}
 	r := &nftables.Rule{Table: tb, Handle: 7, Exprs: []expr.Any{&expr.Verdict{Kind: expr.VerdictAccept}}}
-	id := ruleID{tb.Family, "t", 7}
-	if got := missingExprs(map[ruleID][]string{id: {"immediate"}}, r); got != "" {
+	id := model.RuleID{Table: 1}
+	if got := missingExprs(rawRule{[]string{"immediate"}, id}, r); got != "" {
 		t.Errorf("complete rule reported %q", got)
 	}
-	m := missingExprs(map[ruleID][]string{id: {"socket", "immediate"}}, r)
+	m := missingExprs(rawRule{[]string{"socket", "immediate"}, id}, r)
 	if m != "<expr:unsupported socket>" {
 		t.Errorf("got %q", m)
 	}

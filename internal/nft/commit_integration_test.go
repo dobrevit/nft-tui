@@ -99,7 +99,8 @@ func TestIntegration_DryRunAndCommit(t *testing.T) {
 	mutate := []staged.Op{
 		&staged.ReplaceRule{
 			Family: model.FamilyINet, Table: "filter", Chain: "input",
-			Handle: handle, Body: "tcp dport 9091 counter accept",
+			Handle: handle, RuleID: liveID(t, model.FamilyINet, "filter", handle),
+			Body:    "tcp dport 9091 counter accept",
 			Comment: "replaced",
 		},
 	}
@@ -118,7 +119,7 @@ func TestIntegration_DryRunAndCommit(t *testing.T) {
 	del := []staged.Op{
 		&staged.DeleteRule{
 			Family: model.FamilyINet, Table: "filter", Chain: "input",
-			Handle: handle,
+			Handle: handle, RuleID: liveID(t, model.FamilyINet, "filter", handle),
 		},
 	}
 	if _, err := c.Commit(ctx, del); err != nil {

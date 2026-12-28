@@ -262,6 +262,8 @@ Dry-run via
 Commit via
 .BR "nft \-f"
 (requires a passing dry-run).
+Refused if a rule you picked has been changed, removed or renumbered by
+another program since; unstage the edit and pick the rule again.
 Then press
 .B Y
 within 60 seconds to keep the change; otherwise it is rolled back.

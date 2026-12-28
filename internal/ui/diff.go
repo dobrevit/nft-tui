@@ -67,6 +67,7 @@ func (e *Explorer) buildDiffPage() tview.Primitive {
 		SetTitle(" Diff & commit ").
 		SetTitleAlign(tview.AlignLeft)
 	inner.SetInputCapture(e.diffInputCapture)
+	e.diffLayout = inner
 
 	// Centre at ~80% width / 90% height.
 	return tview.NewFlex().SetDirection(tview.FlexColumn).
@@ -136,6 +137,12 @@ func (e *Explorer) refreshDiff() {
 }
 
 func (e *Explorer) refreshDryRunStatus() {
+	// One line will do, except for what went wrong.
+	height := 1
+	if e.dryRun == dryRunFail {
+		height = 7
+	}
+	e.diffLayout.ResizeItem(e.diffStatus, height, 0)
 	switch e.dryRun {
 	case dryRunNotRun:
 		if e.staged.Len() == 0 {
@@ -172,25 +179,34 @@ func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 		case *staged.InsertRule:
 			fmt.Fprintf(&b, "[green]+ insert[-] %s %s %s @position %d\n      %s",
 				v.Family, esc(v.Table), esc(v.Chain), v.Position, escLines(v.Body))
+			if _, ok := e.pickedRule(v); !ok {
+				b.WriteString(staleMark)
+			}
 			b.WriteByte('\n')
 
 		case *staged.DeleteRule:
 			fmt.Fprintf(&b, "[red]- delete[-]  %s %s %s handle %d",
 				v.Family, esc(v.Table), esc(v.Chain), v.Handle)
-			if old := e.lookupRuleNFT(string(v.Family), v.Table, v.Chain, v.Handle); old != "" {
+			if old, ok := e.pickedRule(v); ok {
 				fmt.Fprintf(&b, "\n      [red]was:[-] %s", esc(old))
+			} else {
+				b.WriteString(staleMark)
 			}
 			b.WriteByte('\n')
 
 		case *staged.ReplaceRule:
 			fmt.Fprintf(&b, "[yellow]~ replace[-] %s %s %s handle %d\n",
 				v.Family, esc(v.Table), esc(v.Chain), v.Handle)
-			if old := e.lookupRuleNFT(string(v.Family), v.Table, v.Chain, v.Handle); old != "" {
+			old, ok := e.pickedRule(v)
+			if ok {
 				fmt.Fprintf(&b, "      [red]- %s[-]\n", esc(old))
 			}
 			fmt.Fprintf(&b, "      [green]+ %s[-]", escLines(v.Body))
 			if v.Comment != "" {
 				fmt.Fprintf(&b, ` comment "%s"`, esc(v.Comment))
+			}
+			if !ok {
+				b.WriteString(staleMark)
 			}
 			b.WriteByte('\n')
 
@@ -206,15 +222,19 @@ func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 	return b.String()
 }
 
-// lookupRuleNFT returns the rendered NFT text of the rule at the
-// supplied location, or "" if it's not in the current index (e.g. the
-// rule was added in a previous staged op that hasn't been committed).
-func (e *Explorer) lookupRuleNFT(family, table, chain string, handle uint64) string {
-	key := fmt.Sprintf("%s|%s|%s|%d", family, table, chain, handle)
-	if r, ok := e.ruleIdx[key]; ok {
-		return r.NFT
+// staleMark flags an op that Committer will refuse to apply.
+const staleMark = "\n      [red]✗ rule changed since you picked it — unstage and redo[-]"
+
+// pickedRule returns the text of the rule op refers to. ok is false if
+// that place in the ruleset no longer holds the rule the operator picked.
+func (e *Explorer) pickedRule(op staged.RuleOp) (text string, ok bool) {
+	family, table, chain := op.Target()
+	handle, id := op.Rule()
+	r, ok := e.ruleIdx[fmt.Sprintf("%s|%s|%s|%d", family, table, chain, handle)]
+	if !ok || r.ID != id {
+		return "", false
 	}
-	return ""
+	return r.NFT, true
 }
 
 // renderNFTScript serialises the staged ops as the file that would be

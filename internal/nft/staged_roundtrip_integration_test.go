@@ -146,6 +146,15 @@ func TestIntegration_StagedOpsRoundTrip(t *testing.T) {
 
 			handle := findInputDPort22Handle(t)
 			op := tc.op(handle)
+			id := liveID(t, model.FamilyINet, "filter", handle)
+			switch op := op.(type) {
+			case *staged.InsertRule:
+				op.RuleID = id
+			case *staged.ReplaceRule:
+				op.RuleID = id
+			case *staged.DeleteRule:
+				op.RuleID = id
+			}
 
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()

@@ -33,6 +33,7 @@ type editorTarget struct {
 	handle   uint64
 	position uint64
 	after    bool
+	ruleID   model.RuleID // of the rule handle or position refers to
 }
 
 // buildEditorPage assembles the modal-style page that hosts the rule
@@ -228,6 +229,7 @@ func (e *Explorer) openEditorReplace(r *model.Rule) {
 		table:  c.Table.Name,
 		chain:  c.Name,
 		handle: r.Handle,
+		ruleID: r.ID,
 	}
 	e.editorTitle.SetText(fmt.Sprintf(
 		"[::b]Edit rule[::-]   %s %s %s   handle %d",
@@ -313,6 +315,7 @@ func (e *Explorer) currentEditorOp() staged.Op {
 			Table:   e.editorTarget.table,
 			Chain:   e.editorTarget.chain,
 			Handle:  e.editorTarget.handle,
+			RuleID:  e.editorTarget.ruleID,
 			Body:    body,
 			Comment: comment,
 		}
@@ -322,6 +325,7 @@ func (e *Explorer) currentEditorOp() staged.Op {
 			Table:    e.editorTarget.table,
 			Chain:    e.editorTarget.chain,
 			Position: e.editorTarget.position,
+			RuleID:   e.editorTarget.ruleID,
 			After:    e.editorTarget.after,
 			Body:     body,
 			Comment:  comment,
@@ -345,6 +349,7 @@ func (e *Explorer) openEditorInsert(r *model.Rule, after bool) {
 		table:    c.Table.Name,
 		chain:    c.Name,
 		position: r.Handle,
+		ruleID:   r.ID,
 		after:    after,
 	}
 	rel := "before"

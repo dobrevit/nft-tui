@@ -40,6 +40,14 @@ type Op interface {
 	Target() (family model.Family, table, chain string)
 }
 
+// RuleOp is an Op that names an existing rule by its handle.
+type RuleOp interface {
+	Op
+	// Rule returns that handle, and the identity of the rule the
+	// operator picked. The op must not be applied to any other.
+	Rule() (handle uint64, id model.RuleID)
+}
+
 // ChangeList is an ordered set of staged operations.
 type ChangeList struct {
 	ops []Op
@@ -135,6 +143,8 @@ type InsertRule struct {
 	After    bool
 	Body     string
 	Comment  string
+	// RuleID identifies the rule Position refers to.
+	RuleID model.RuleID
 }
 
 func (o *InsertRule) NFT() string {
@@ -159,12 +169,16 @@ func (o *InsertRule) Target() (family model.Family, table, chain string) {
 	return o.Family, o.Table, o.Chain
 }
 
+func (o *InsertRule) Rule() (handle uint64, id model.RuleID) { return o.Position, o.RuleID }
+
 // DeleteRule removes a rule identified by its kernel handle.
 type DeleteRule struct {
 	Family model.Family
 	Table  string
 	Chain  string
 	Handle uint64
+	// RuleID identifies the rule Handle refers to.
+	RuleID model.RuleID
 }
 
 func (o *DeleteRule) NFT() string {
@@ -181,6 +195,8 @@ func (o *DeleteRule) Target() (family model.Family, table, chain string) {
 	return o.Family, o.Table, o.Chain
 }
 
+func (o *DeleteRule) Rule() (handle uint64, id model.RuleID) { return o.Handle, o.RuleID }
+
 // ReplaceRule overwrites the body of a rule, preserving its handle.
 type ReplaceRule struct {
 	Family  model.Family
@@ -189,6 +205,8 @@ type ReplaceRule struct {
 	Handle  uint64
 	Body    string
 	Comment string
+	// RuleID identifies the rule Handle refers to.
+	RuleID model.RuleID
 }
 
 func (o *ReplaceRule) NFT() string {
@@ -204,6 +222,8 @@ func (o *ReplaceRule) Describe() string {
 func (o *ReplaceRule) Target() (family model.Family, table, chain string) {
 	return o.Family, o.Table, o.Chain
 }
+
+func (o *ReplaceRule) Rule() (handle uint64, id model.RuleID) { return o.Handle, o.RuleID }
 
 // FlushChain empties a chain in one shot. Distinct from deleting every
 // rule individually because it survives even if rules were added by an
