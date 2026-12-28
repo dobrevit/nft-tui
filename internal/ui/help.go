@@ -49,6 +49,7 @@ const helpText = `[::b]nft-tui — keybindings[::-]
 
     Z         undo the last commit (stages the opposite changes)
     H         history of commits; Enter there undoes one
+    W         compare with the saved ruleset (/etc/nftables.conf), save
 
   [yellow]Diff page[-]
     F3        dry-run via nft -c -f

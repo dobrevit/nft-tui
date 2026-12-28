@@ -25,6 +25,8 @@ _nft_tui() {
         '--refresh[live-counter refresh interval]:duration (e.g. 2s):(250ms 500ms 1s 2s 5s 10s 30s 1m 0s)' \
         '-write[enable edit/commit affordances]' \
         '--write[enable edit/commit affordances]' \
+        '-save-file[file the ruleset is loaded from at boot]:file:_files' \
+        '--save-file[file the ruleset is loaded from at boot]:file:_files' \
         '-audit-dir[directory for committed nft scripts]:directory:_directories' \
         '--audit-dir[directory for committed nft scripts]:directory:_directories' \
         '-monitor[subscribe to kernel netlink events]' \

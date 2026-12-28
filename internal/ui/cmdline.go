@@ -218,7 +218,7 @@ func (e *Explorer) runCommand(c command) {
 // Synchronous because the typical ruleset takes <100 ms to dump.
 func (e *Explorer) runSnapshotCommand(path string) {
 	if path == "" {
-		e.setStatus("[yellow]:w needs a path, e.g. `:w ~/snap.nft`[-]")
+		e.openSaved()
 		return
 	}
 	if e.committer == nil {

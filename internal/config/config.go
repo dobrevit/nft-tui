@@ -60,6 +60,7 @@ type Config struct {
 	Columns  *string   `toml:"columns"`
 	AuditDir *string   `toml:"audit_dir"`
 	LogFile  *string   `toml:"log_file"`
+	SaveFile *string   `toml:"save_file"`
 }
 
 // Load reads the TOML file at path. A nonexistent path is not an

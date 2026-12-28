@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// HistoryEntry is a commit or restore from the audit log.
+// HistoryEntry is a commit, a restore, or a save from the audit log.
 type HistoryEntry struct {
 	AuditEntry
 	// RolledBack means that it wasn't confirmed, so it had no lasting
@@ -25,7 +25,7 @@ type HistoryEntry struct {
 // maxHistory limits how much of the end of the audit log is read.
 const maxHistory = 4 << 20
 
-// History returns the commits and restores in the audit log, latest first.
+// History returns the commits, restores and saves in the audit log, latest first.
 func (c *Committer) History() ([]HistoryEntry, error) {
 	if c.AuditDir == "" {
 		return nil, nil
@@ -66,6 +66,9 @@ func parseHistory(log string) []HistoryEntry {
 		// Of the change that saved the ruleset to this file. Versions
 		// that didn't log its name are only ever rolled back at once.
 		for i := range slices.Backward(out) {
+			if out[i].Action == "save" {
+				continue
+			}
 			if out[i].Saved == filepath.Base(e.File) || out[i].Saved == "" && i == len(out)-1 {
 				out[i].RolledBack = true
 				break
