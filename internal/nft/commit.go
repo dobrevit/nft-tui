@@ -69,6 +69,11 @@ func (c *Committer) DryRun(ctx context.Context, ops []staged.Op) error {
 // Commit refuses to apply an empty ChangeList (returns ErrNoChanges) so
 // the caller doesn't accidentally archive an empty audit entry.
 func (c *Committer) Commit(ctx context.Context, ops []staged.Op) (auditPath string, err error) {
+	return c.commit(ctx, ops, AuditEntry{})
+}
+
+// commit is Commit with entry as the start of the audit log entry.
+func (c *Committer) commit(ctx context.Context, ops []staged.Op, entry AuditEntry) (auditPath string, err error) {
 	if len(ops) == 0 {
 		return "", ErrNoChanges
 	}
@@ -107,13 +112,10 @@ func (c *Committer) Commit(ctx context.Context, ops []staged.Op) (auditPath stri
 	// Also append a structured entry to the rolling audit.log. Best
 	// effort: a failure here doesn't undo the (successful) commit;
 	// surface the error so the UI can warn but don't roll back.
-	uid, user := currentOperator()
-	if auditErr := c.Audit(AuditEntry{
-		Action: "commit", UID: uid, User: user,
-		Ops:  len(ops),
-		File: filepath.Base(archived),
-		Body: scriptFromOps(ops),
-	}); auditErr != nil {
+	entry.Action, entry.Ops, entry.Body = "commit", len(ops), scriptFromOps(ops)
+	entry.File = filepath.Base(archived)
+	entry.UID, entry.User = currentOperator()
+	if auditErr := c.Audit(entry); auditErr != nil {
 		return archived, &AuditError{auditErr}
 	}
 	return archived, nil
@@ -141,6 +143,9 @@ func checkTargets(ops []staged.Op) error {
 		names := []string{table, chain}
 		if s, ok := op.(staged.SetOp); ok {
 			names = append(names, s.SetName())
+		}
+		if r, ok := op.(*staged.Recreate); ok {
+			names = append(names, r.Name)
 		}
 		for _, name := range names {
 			if name != "" && !model.ValidIdent(name) {
@@ -211,7 +216,11 @@ func (c *Committer) snapshotFile(ctx context.Context, path string) ([]byte, erro
 
 // list returns the output of `nft list <what>`.
 func (c *Committer) list(ctx context.Context, what ...string) ([]byte, error) {
-	args := append([]string{"list"}, what...)
+	return c.output(ctx, append([]string{"list"}, what...)...)
+}
+
+// output runs nft and returns what it prints.
+func (c *Committer) output(ctx context.Context, args ...string) ([]byte, error) {
 	out, err := exec.CommandContext(ctx, c.bin(), args...).Output()
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", c.bin(), strings.Join(args, " "), exitDetail(err))

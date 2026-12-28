@@ -58,6 +58,9 @@ follow-ups.
   out over SSH
 - **Snapshot / restore** via `:w <path>` / `:r <path>`; restoring requires
   `--write`
+- **Undo**: `Z` takes back the last commit, `H` shows the history and can undo
+  any commit in it, also after a restart. What other programs changed in the
+  meantime stays
 - **Audit log** in `$XDG_STATE_HOME/nft-tui/` — per-commit nft files plus a
   rolling `audit.log` with timestamp / UID / username / action / payload
 - **Themes** (`default`, `high-contrast`, `mono`) via `--theme`

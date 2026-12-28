@@ -260,6 +260,9 @@ func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 				fmt.Fprintf(&b, "      %s\n", esc(strings.TrimSuffix(body, " }")))
 			}
 
+		case *staged.Recreate:
+			fmt.Fprintf(&b, "[green]%s[-]\n", esc(op.Describe()))
+
 		case *staged.SetPolicy:
 			fmt.Fprintf(&b, "[yellow]%s[-]\n", esc(op.Describe()))
 
@@ -449,7 +452,7 @@ func (e *Explorer) applyCommit() {
 		commitOps:    len(ops),
 		rollbackPath: e.committer.RollbackPath(),
 	}
-	e.runGuard(e.committer.GuardedCommit(ops, e.deadman.rollbackPath, deadmanWindow))
+	e.runGuard(e.committer.GuardedUndo(ops, e.undoes(ops), e.deadman.rollbackPath, deadmanWindow))
 }
 
 // applyUnguarded commits with no way back, for rulesets that can't be
@@ -463,7 +466,7 @@ func (e *Explorer) applyUnguarded() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		path, err := e.committer.Commit(ctx, ops)
-		r := nft.GuardResult{Outcome: nft.GuardConfirmed, AuditPath: path}
+		r := nft.GuardResult{Outcome: nft.GuardConfirmed, AuditPath: path, NoUndo: nft.ErrNoUndo}
 		if err != nil && !errors.As(err, new(*nft.AuditError)) {
 			r.Outcome = nft.GuardAborted
 		}
@@ -491,6 +494,11 @@ func (e *Explorer) finishCommit(r nft.GuardResult) {
 	switch r.Outcome {
 	case nft.GuardConfirmed:
 		slog.Info("commit applied", "ops", n, "audit", r.AuditPath)
+		if r.NoUndo == nil {
+			audit = "  Z undoes this" + audit
+		} else {
+			audit += "  [yellow]" + esc(r.NoUndo.Error()) + "[-]"
+		}
 		msg = fmt.Sprintf("[green]committed %d change(s)[-]", n) + audit
 	case nft.GuardCancelled:
 		msg = fmt.Sprintf("[yellow]rolled back %d change(s)[-]", n) + audit

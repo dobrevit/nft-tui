@@ -133,8 +133,16 @@ The app keeps an in-memory **`Ruleset`** value (immutable snapshot) plus a
 renders `apply(snapshot, staged)` vs `snapshot`. Commit serialises the staged
 list to nft syntax, writes a temp file, runs `nft -c`, then `nft -f`.
 
-Undo = pop the staged list. After commit, the staged list is cleared and the
-ruleset is re-fetched.
+After commit, the staged list is cleared and the ruleset is re-fetched.
+
+Before a commit, undo = pop the staged list. After it, undo stages the opposite
+changes, which are then reviewed and committed like any other. They are worked
+out at commit time from the ruleset just before and just after, and saved as
+`audit-….undo.json` once the commit is confirmed (`internal/nft/undo.go`). When
+undoing, they are checked against the live ruleset: rules are found by handle
+and digest, or by their text if a reload gave them new handles. If anything the
+commit did has been changed since, the undo is refused. The old tables are
+never put back as a whole, as that would lose what other programs did since.
 
 ## Concurrency
 

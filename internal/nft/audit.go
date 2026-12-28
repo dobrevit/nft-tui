@@ -43,6 +43,13 @@ type AuditEntry struct {
 	// by Commit. For restore / rollback this is the snapshot source.
 	File string
 
+	// Saved is the name of the file, next to the log, that has the whole
+	// ruleset from before a commit or restore.
+	Saved string
+
+	// Undoes is the File of the commit that this commit takes back.
+	Undoes string
+
 	// Body is the full nft script applied — only set for commits.
 	// Restores / rollbacks reference the source file instead so the
 	// audit log doesn't balloon with every rule.
@@ -76,6 +83,12 @@ func (e AuditEntry) format() string {
 	}
 	if e.File != "" {
 		fmt.Fprintf(&b, "  file=%s", model.Printable(e.File))
+	}
+	if e.Saved != "" {
+		fmt.Fprintf(&b, "  saved=%s", model.Printable(e.Saved))
+	}
+	if e.Undoes != "" {
+		fmt.Fprintf(&b, "  undoes=%s", model.Printable(e.Undoes))
 	}
 	b.WriteByte('\n')
 	if e.Body != "" {
