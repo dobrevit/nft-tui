@@ -6,69 +6,70 @@
 name-template: 'v$RESOLVED_VERSION'
 tag-template: 'v$RESOLVED_VERSION'
 
+# `when.labels` decides which section a PR lands in. `semver-increment`
+# decides how far it moves the next version; the highest increment among
+# the merged PRs wins, and anything unlabelled counts as a patch.
 categories:
   - title: '⚠️  Breaking changes'
-    labels:
-      - 'breaking'
-      - 'breaking-change'
+    semver-increment: 'major'
+    when:
+      labels:
+        - 'breaking'
+        - 'breaking-change'
 
   - title: '🚀 Features'
-    labels:
-      - 'feature'
-      - 'enhancement'
+    semver-increment: 'minor'
+    when:
+      labels:
+        - 'feature'
+        - 'enhancement'
 
   - title: '🐛 Bug fixes'
-    labels:
-      - 'bug'
-      - 'fix'
+    semver-increment: 'patch'
+    when:
+      labels:
+        - 'bug'
+        - 'fix'
 
   - title: '🔒 Security'
-    labels:
-      - 'security'
+    semver-increment: 'patch'
+    when:
+      labels:
+        - 'security'
 
   - title: '📖 Documentation'
-    labels:
-      - 'docs'
-      - 'documentation'
+    semver-increment: 'patch'
+    when:
+      labels:
+        - 'docs'
+        - 'documentation'
 
   - title: '🧰 Maintenance'
-    labels:
-      - 'chore'
-      - 'refactor'
-      - 'test'
-      - 'ci'
-      - 'dependencies'
+    semver-increment: 'patch'
+    when:
+      labels:
+        - 'chore'
+        - 'refactor'
+        - 'test'
+        - 'ci'
+        - 'dependencies'
 
-change-template: '- $TITLE (#$NUMBER) @$AUTHOR'
+  # Labels that only steer the version and have no section of their own.
+  # The last entry has no `when`, so it is the fallback: patch keeps us
+  # conservative when nobody labelled the PR.
+  - type: 'version-resolver'
+    semver-increment: 'major'
+    when:
+      label: 'major'
+  - type: 'version-resolver'
+    semver-increment: 'minor'
+    when:
+      label: 'minor'
+  - type: 'version-resolver'
+    semver-increment: 'patch'
+
+change-template: '- $CHANGE_TITLE ($CHANGE_REFERENCE) @$CHANGE_AUTHOR'
 change-title-escapes: '\<*_&'
-
-# How the next version is computed when the maintainer clicks
-# "publish". `default: patch` keeps us conservative — features bump
-# the minor only when the PR is labelled accordingly.
-version-resolver:
-  major:
-    labels:
-      - 'major'
-      - 'breaking'
-      - 'breaking-change'
-  minor:
-    labels:
-      - 'minor'
-      - 'feature'
-      - 'enhancement'
-  patch:
-    labels:
-      - 'patch'
-      - 'bug'
-      - 'fix'
-      - 'chore'
-      - 'refactor'
-      - 'docs'
-      - 'documentation'
-      - 'test'
-      - 'ci'
-      - 'dependencies'
-  default: patch
 
 # Auto-label PRs by branch / file / title so the draft works without
 # every contributor needing to remember the label conventions.
