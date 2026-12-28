@@ -13,6 +13,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mdlayher/netlink"
+	"golang.org/x/sys/unix"
+
 	"github.com/dobrevit/nft-tui/internal/model"
 	"github.com/dobrevit/nft-tui/internal/staged"
 )
@@ -153,8 +156,17 @@ func (c *Committer) captureFor(ctx context.Context, ops []staged.Op, path string
 	if !ok {
 		return withFlush(full), nil
 	}
+	existing, err := listTables()
+	if err != nil {
+		return nil, err
+	}
 	var script bytes.Buffer
 	for _, t := range tables {
+		if !slices.Contains(existing, t) {
+			// We are about to create it.
+			fmt.Fprintf(&script, "add table %[1]s %[2]s\ndelete table %[1]s %[2]s\n", t.family, t.name)
+			continue
+		}
 		listing, err := c.list(ctx, "table", string(t.family), t.name)
 		if err != nil {
 			return nil, err
@@ -176,11 +188,7 @@ type tableRef struct {
 // further statements that act on anything.
 func touchedTables(ops []staged.Op) (tables []tableRef, ok bool) {
 	for _, op := range ops {
-		text := op.NFT()
-		if r, ok := op.(*staged.ReplaceElement); ok {
-			text = r.New // of its two statements, only this is typed in
-		}
-		if strings.ContainsAny(text, ";\n") {
+		if strings.ContainsAny(freeText(op), ";\n") {
 			return nil, false
 		}
 		family, name, _ := op.Target()
@@ -189,6 +197,37 @@ func touchedTables(ops []staged.Op) (tables []tableRef, ok bool) {
 		}
 	}
 	return tables, true
+}
+
+// freeText returns what op passes to nft as the operator typed it.
+func freeText(op staged.Op) string {
+	switch op := op.(type) {
+	case *staged.ReplaceElement:
+		return op.New
+	case *staged.CreateTable, *staged.DeleteTable, *staged.FlushTable,
+		*staged.CreateChain, *staged.DeleteChain, *staged.FlushChain, *staged.SetPolicy,
+		*staged.CreateSet, *staged.DeleteSet, *staged.FlushSet:
+		return ""
+	}
+	return op.NFT()
+}
+
+// listTables returns the tables there are.
+func listTables() ([]tableRef, error) {
+	c, err := netlink.Dial(unix.NETLINK_NETFILTER, nil)
+	if err != nil {
+		return nil, fmt.Errorf("open netlink: %w", err)
+	}
+	defer func() { _ = c.Close() }()
+	handles, err := dumpHandles(c, unix.NFT_MSG_GETTABLE, 0, unix.NFTA_TABLE_NAME, nftaTableHandle)
+	if err != nil {
+		return nil, fmt.Errorf("dump tables: %w", err)
+	}
+	out := make([]tableRef, 0, len(handles))
+	for key := range handles {
+		out = append(out, tableRef{key.family, key.name})
+	}
+	return out, nil
 }
 
 func withFlush(listing []byte) []byte {

@@ -125,9 +125,9 @@ func TestIntegration_StagedOpsRoundTrip(t *testing.T) {
 		{
 			name: "FlushChain",
 			op: func(uint64) staged.Op {
-				return &staged.FlushChain{
+				return &staged.FlushChain{ChainRef: staged.ChainRef{
 					Family: model.FamilyINet, Table: "filter", Chain: "input",
-				}
+				}}
 			},
 		},
 	}
@@ -154,6 +154,8 @@ func TestIntegration_StagedOpsRoundTrip(t *testing.T) {
 				op.RuleID = id
 			case *staged.DeleteRule:
 				op.RuleID = id
+			case *staged.FlushChain:
+				op.Seen = model.RulesDigest(map[uint64][32]byte{handle: id.Sum})
 			}
 
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

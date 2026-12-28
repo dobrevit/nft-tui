@@ -218,7 +218,7 @@ func TestSetViewFollowsKernel(t *testing.T) {
 	rs = setRuleset()
 	rs.Tables[0].Sets = nil
 	e.applyRuleset(rs)
-	if got := e.info.GetText(true); !strings.Contains(got, "set inet t › banned was removed") {
+	if got := e.info.GetText(true); !strings.Contains(got, "set inet t › banned no longer exists") {
 		t.Errorf("info says %q", got)
 	}
 	press(e, "ade")

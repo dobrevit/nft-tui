@@ -55,6 +55,7 @@ type Explorer struct {
 	// the corresponding node. Refreshed on every refreshTree call.
 	nodeByChain map[*model.Chain]*tview.TreeNode
 	nodeBySet   map[*model.Set]*tview.TreeNode
+	nodeByTable map[*model.Table]*tview.TreeNode
 
 	// displayedRules mirrors the rule rows currently in the rules Table
 	// (post-filter), so a selected row index maps unambiguously to a rule
@@ -104,6 +105,12 @@ type Explorer struct {
 	elemHint  *tview.TextView
 	elemSet   *model.Set
 	elemOld   *model.SetElement // the one being changed, nil when adding
+
+	// Dialog to create a table, chain or set.
+	objKinds *tview.Modal
+	objForm  *tview.Form
+	objHint  *tview.TextView
+	obj      *newObject
 
 	// Diff/commit widgets.
 	diffSummary   *tview.TextView
@@ -160,6 +167,8 @@ type Explorer struct {
 	currentChain *model.Chain
 	// currentSet is the same for sets. At most one of the two is set.
 	currentSet *model.Set
+	// currentTable is set if a table itself is selected.
+	currentTable *model.Table
 
 	// kernelDrift is set when a refresh detected a structural change that
 	// the in-place merge couldn't apply. The status bar surfaces it; the
@@ -457,10 +466,13 @@ func (e *Explorer) rebuildPreservingSelection(rs *model.Ruleset) {
 	case e.currentSet != nil:
 		s := e.currentSet
 		prev = &nodeID{s.Table.Family, s.Table.Name, "set", s.Name}
+	case e.currentTable != nil:
+		t := e.currentTable
+		prev = &nodeID{t.Family, t.Name, "table", t.Name}
 	}
 
 	e.rs = rs
-	e.currentChain, e.currentSet = nil, nil
+	e.currentChain, e.currentSet, e.currentTable = nil, nil, nil
 	e.kernelDrift = false
 	e.indexRules()
 	e.refreshHeader()
@@ -472,6 +484,10 @@ func (e *Explorer) rebuildPreservingSelection(rs *model.Ruleset) {
 		for _, t := range rs.Tables {
 			if t.Family != prev.family || t.Name != prev.table {
 				continue
+			}
+			if prev.kind == "table" {
+				e.tree.SetCurrentNode(e.nodeByTable[t])
+				return
 			}
 			for _, c := range t.Chains {
 				if prev.kind == "chain" && c.Name == prev.name {
@@ -486,11 +502,14 @@ func (e *Explorer) rebuildPreservingSelection(rs *model.Ruleset) {
 				}
 			}
 		}
-		// What was shown is gone (deleted externally).
+		// What was shown is gone.
+		where := prev.table
+		if prev.kind != "table" {
+			where += " › " + prev.name
+		}
 		e.detail.SwitchToPage("info")
 		e.info.SetText(fmt.Sprintf(
-			"[yellow]The %s %s %s › %s was removed externally.[-]",
-			prev.kind, prev.family, esc(prev.table), esc(prev.name)))
+			"[yellow]The %s %s %s no longer exists.[-]", prev.kind, prev.family, esc(where)))
 		e.refreshStatusBar(rs.FetchedAt)
 		return
 	}
@@ -533,6 +552,7 @@ func (e *Explorer) refreshStatusBar(fetched time.Time) {
 func (e *Explorer) Root() tview.Primitive { return e.root }
 
 func (e *Explorer) build() {
+	newKind, newForm := e.buildObjectPages()
 	e.buildHeader()
 	e.buildTree()
 	e.buildDetail()
@@ -555,6 +575,8 @@ func (e *Explorer) build() {
 		AddPage("help", e.buildHelpPage(), true, false).
 		AddPage("editor", e.buildEditorPage(), true, false).
 		AddPage("elements", e.buildElementPage(), true, false).
+		AddPage("new-kind", newKind, false, false).
+		AddPage("new", newForm, true, false).
 		AddPage("diff", e.buildDiffPage(), true, false).
 		AddPage("monitor", e.buildMonitorPage(), true, false).
 		AddPage("deadman", e.buildDeadmanPage(), true, false).
@@ -590,6 +612,7 @@ func (e *Explorer) buildTree() {
 func (e *Explorer) refreshTree() {
 	e.nodeByChain = make(map[*model.Chain]*tview.TreeNode)
 	e.nodeBySet = make(map[*model.Set]*tview.TreeNode)
+	e.nodeByTable = make(map[*model.Table]*tview.TreeNode)
 	rootNode := tview.NewTreeNode(fmt.Sprintf("Ruleset (%d tables)", len(e.rs.Tables))).
 		SetColor(tcell.ColorYellow).
 		SetSelectable(false)
@@ -604,6 +627,7 @@ func (e *Explorer) buildTableNode(t *model.Table) *tview.TreeNode {
 		SetReference(t).
 		SetSelectable(true).
 		SetColor(tcell.ColorAqua)
+	e.nodeByTable[t] = tnode
 	for _, c := range t.Chains {
 		label := c.Name
 		if c.IsBase {
@@ -731,7 +755,7 @@ func (e *Explorer) handleKey(ev *tcell.EventKey) *tcell.EventKey {
 		if e.currentChain != nil {
 			e.openEditorAdd(e.currentChain)
 		} else {
-			e.setStatus("[yellow]select a chain or set first to add to it[-]")
+			e.setStatus("[yellow]select a chain or set to add to, or press n to create one[-]")
 		}
 		return nil
 	case 'e':
@@ -753,6 +777,18 @@ func (e *Explorer) handleKey(ev *tcell.EventKey) *tcell.EventKey {
 		} else {
 			e.setStatus("[yellow]no rule selected — `O` inserts before the highlighted rule[-]")
 		}
+		return nil
+	case 'n':
+		e.openNewObject()
+		return nil
+	case 'X':
+		e.deleteObject()
+		return nil
+	case 'F':
+		e.flushObject()
+		return nil
+	case 'P':
+		e.togglePolicy()
 		return nil
 	case 'D':
 		e.openDiff()
@@ -899,12 +935,13 @@ func (e *Explorer) onTreeChange(node *tview.TreeNode) {
 	if node == nil {
 		return
 	}
-	e.currentChain, e.currentSet = nil, nil
+	e.currentChain, e.currentSet, e.currentTable = nil, nil, nil
 	switch ref := node.GetReference().(type) {
 	case *model.Chain:
 		e.currentChain = ref
 		e.showChain(ref)
 	case *model.Table:
+		e.currentTable = ref
 		e.showTable(ref)
 	case *model.Set:
 		e.showSet(ref)
@@ -989,6 +1026,13 @@ func (e *Explorer) showTable(t *model.Table) {
 
 func (e *Explorer) setStatus(s string) {
 	e.status.SetText(s)
+}
+
+// notify shows s until the next key press, where setStatus shows it only
+// until the next refresh.
+func (e *Explorer) notify(s string) {
+	e.notice = s
+	e.setStatus(s)
 }
 
 // --- small helpers ----------------------------------------------------------

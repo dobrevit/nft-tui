@@ -383,6 +383,9 @@ func (e *Explorer) elementOp() (op staged.Op, skipped int, err error) {
 		present[s.Elements[i].Key] = true
 	}
 	for _, other := range e.staged.Ops() {
+		if f, ok := other.(*staged.FlushSet); ok && opSetKey(f) == setKey(s) {
+			clear(present)
+		}
 		// Gone by the time this is applied.
 		if ref, ok := other.(staged.ElementOp); ok && opSetKey(ref) == setKey(s) {
 			key, _ := ref.Element()

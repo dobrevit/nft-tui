@@ -247,8 +247,7 @@ func (e *Explorer) closeDeadman(msg string) {
 	e.pages.HidePage("deadman")
 	e.app.SetFocus(e.tree)
 	if msg != "" {
-		e.notice = msg
-		e.setStatus(msg)
+		e.notify(msg)
 	}
 }
 

@@ -32,6 +32,22 @@ in `man nft-tui`.
 | `Enter`         | Open node in right pane             |
 | `g` / `G`       | Top / bottom                        |
 
+## Tables, chains, sets and maps (requires `--write`)
+
+These act on what is selected in the tree, whichever pane has the focus.
+
+| Key | Action                                                                   |
+|-----|--------------------------------------------------------------------------|
+| `n` | Create a chain, base chain, set or map in the selected table, or a table |
+| `X` | Stage a delete of the selected table, chain, set or map with all it holds |
+| `F` | Stage a flush: delete all rules in the table or chain, or all elements of the set or map |
+| `P` | Switch the policy of the selected base chain between accept and drop     |
+
+A chain or set that rules or map entries still use can't be deleted; the
+status line names them. If rules in a table or chain are added, changed or
+removed after you staged its delete or flush, the commit is refused. Rules can
+be added to a new chain once it is committed.
+
 ## Rule list (right pane, requires `--write` for edits)
 
 | Key       | Action                                              |
@@ -121,7 +137,7 @@ These were listed in the original Phase 1 keymap but didn't ship in v1.0
 - `F1` help — `?` does the job
 - `F12` theme cycle — themes are picked at startup via `--theme`
 - `:e <path>` external-editor pivot
-- `:commit`, `:flush <table>`, `:reload`, `:set monitor on`
+- `:commit`, `:reload`, `:set monitor on`
 - Live-monitor: `+`/`-` interval, `f` chain filter
 
 If you need any of these, open an issue.

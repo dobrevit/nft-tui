@@ -287,6 +287,26 @@ Stage a delete of the selected element and move to the next one.
 .PP
 Sets that are part of a rule are changed by editing the rule.
 
+.SS Tables, chains, sets and maps
+These keys act on what is selected in the tree and require \-write.
+.TP
+.B n
+Create a table, or a chain, base chain, set or map in the selected table.
+.TP
+.B X
+Stage a delete of the selected table, chain, set or map with all it holds.
+A chain or set that is still in use can't be deleted.
+.TP
+.B F
+Stage a flush: delete all rules in the table or chain, or all elements of the
+set or map.
+.TP
+.B P
+Switch the policy of the selected base chain between accept and drop.
+.PP
+A delete or flush of a table or chain is refused if its rules changed after it
+was staged.
+
 .SS Diff page
 .TP
 .B F3

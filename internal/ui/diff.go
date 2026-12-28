@@ -211,9 +211,28 @@ func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 			}
 			b.WriteByte('\n')
 
-		case *staged.FlushChain:
-			fmt.Fprintf(&b, "[red]flush[-]    %s %s %s\n",
-				v.Family, esc(v.Table), esc(v.Chain))
+		case staged.ContentsOp:
+			_, what, ok := e.contentsOf(v)
+			fmt.Fprintf(&b, "[red]%s[-]", esc(op.Describe()))
+			if ok {
+				fmt.Fprintf(&b, "\n      [red]removes:[-] %s", what)
+			}
+			if e.isStale(op) {
+				b.WriteString(staleContentsMark)
+			}
+			b.WriteByte('\n')
+
+		case *staged.DeleteSet, *staged.FlushSet:
+			fmt.Fprintf(&b, "[red]%s[-]\n", esc(op.Describe()))
+
+		case *staged.CreateTable, *staged.CreateChain, *staged.CreateSet:
+			fmt.Fprintf(&b, "[green]%s[-]\n", esc(op.Describe()))
+			if _, body, ok := strings.Cut(op.NFT(), "{ "); ok {
+				fmt.Fprintf(&b, "      %s\n", esc(strings.TrimSuffix(body, " }")))
+			}
+
+		case *staged.SetPolicy:
+			fmt.Fprintf(&b, "[yellow]%s[-]\n", esc(op.Describe()))
 
 		case *staged.AddElements:
 			fmt.Fprintf(&b, "[green]+ add[-]   %s   %d element(s)", esc(v.String()), len(v.Elements))
@@ -256,6 +275,8 @@ func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 // staleMark flags an op that Committer will refuse to apply.
 const staleMark = "\n      [red]✗ rule changed since you picked it — unstage and redo[-]"
 
+const staleContentsMark = "\n      [red]✗ rules there changed since you staged this — unstage and redo[-]"
+
 const staleElementMark = "\n      [red]✗ changed or gone since you picked it — unstage and redo[-]"
 
 // maxShownElements limits how much of a long list the summary shows. The
@@ -269,6 +290,9 @@ func (e *Explorer) isStale(op staged.Op) bool {
 	case staged.RuleOp:
 		_, ok := e.pickedRule(v)
 		return !ok
+	case staged.ContentsOp:
+		digest, _, ok := e.contentsOf(v)
+		return !ok || digest != v.Contents()
 	case staged.ElementOp:
 		key, value := v.Element()
 		for _, t := range e.rs.Tables {
