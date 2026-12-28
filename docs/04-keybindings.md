@@ -22,6 +22,7 @@ in `man nft-tui`.
 | `Z`       | Undo the last commit                         |
 | `H`       | History of commits                           |
 | `W`       | Compare with the saved ruleset, and save     |
+| `T`       | Trace packets through the rules              |
 | `c`       | Cycle rule-list column preset                |
 
 ## Tree (left pane)
@@ -164,6 +165,39 @@ the file that is loaded at boot: `/etc/nftables.conf`, or the one given with
   own, to see that the result is the same. That needs `CAP_SYS_ADMIN`.
 - The page warns if `nftables.service` isn't enabled, and if the rules name
   interfaces that have to exist when the file is loaded.
+
+## Packet tracing
+
+`T` shows what happens to packets, and why. Type a filter as in a rule, such as
+`tcp dport 22`, `ip saddr 10.0.0.0/8 udp dport 53` or `iifname "eth0"`, or
+nothing for any packets, and press `Enter`. For each packet you get the rules
+that matched it, chain by chain, with their verdicts, and the policies it met.
+If NAT changed its addresses on the way, that is shown too.
+
+| Key       | Action                                                      |
+|-----------|-------------------------------------------------------------|
+| `Enter`   | In the filter: start; on a packet: go to its steps; on a step: go to that rule in the explorer |
+| `Space`   | Pause / resume                                              |
+| `Tab`     | Switch between the filter, the packets and the steps        |
+| `Esc`     | Stop and go back; `T` shows the last packets again          |
+
+- While it runs, there is a table `inet nft_tui_trace_<pid>` with rules that
+  mark the packets (`meta nftrace set 1`). It changes nothing about what is
+  accepted or dropped, and a filter that would do more than match is refused.
+  The kernel removes the table when nft-tui ends, even if it is killed. It is
+  never saved, and nft-tui leaves it out of the tree.
+- That needs `--write` and Linux 5.12. In read-only mode, `T` shows only the
+  packets that your own rules mark.
+- At most 10 packets per second coming in and 10 sent by this host are picked,
+  so on a busy machine use a filter that is as narrow as you can make it. The
+  last 200 are kept.
+- `accept` means that no rule or policy dropped the packet. It may still be lost
+  elsewhere: no route, or nobody listening.
+- A packet over `lo` is seen twice, once as sent and once as received.
+- Packets are picked before all other rules, and before connection tracking
+  unless the filter uses `ct`. So the filter sees addresses as they are before
+  NAT, and can't use `oifname` for forwarded packets.
+- IPv4 and IPv6 only: bridge, ARP and netdev chains aren't covered.
 
 ## Live monitor
 

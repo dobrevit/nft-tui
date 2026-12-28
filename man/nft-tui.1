@@ -343,6 +343,26 @@ are lost, but a copy is kept in the audit directory.
 .PP
 While the two differ, the header says so.
 
+.SS Packet tracing
+.TP
+.B T
+Trace packets. Type a filter as in a rule, such as
+.IR "tcp dport 22" ,
+or nothing for any packets, and press Enter: for each packet, the rules it
+matched are listed with their verdicts, and the policies it met. Enter on one
+goes to that rule. Space pauses, Esc stops.
+.IP
+Without
+.BR \-write ,
+only packets that rules mark with
+.I meta nftrace set 1
+are shown. Otherwise a table
+.I inet nft_tui_trace_PID
+marks up to 10 packets per second coming in and 10 sent by this host. It
+changes nothing else, and the kernel removes it when nft-tui ends, whatever
+the reason. That needs Linux 5.12. Bridge, ARP and netdev chains aren't
+covered.
+
 .SS Tables, chains, sets and maps
 These keys act on what is selected in the tree and require \-write.
 .TP

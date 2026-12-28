@@ -189,6 +189,10 @@ type Explorer struct {
 	saveBoot      string // why the file isn't loaded at boot
 	saveRun       int    // counts reads, to drop the result of old ones
 
+	trace tracePage
+	// tracing is set while our table for tracing may exist.
+	tracing atomic.Bool
+
 	// copied is the rule that putRule inserts, without counter values.
 	copied *model.Rule
 	// currentTable is set if a table itself is selected.
@@ -233,6 +237,12 @@ func NewExplorer(
 		committer:  committer,
 		columnsIdx: columnsIdx,
 	}
+	if fetch != nil {
+		e.fetch = func() (*model.Ruleset, error) {
+			rs, err := fetch()
+			return e.withoutTraceTable(rs), err
+		}
+	}
 	e.indexRules()
 	e.build()
 	return e
@@ -276,7 +286,7 @@ func (e *Explorer) StartRefresh() {
 	}
 	e.stop = make(chan struct{})
 	e.refreshTrigger = make(chan struct{}, 1)
-	go e.refreshLoop()
+	go e.refreshLoop(e.stop)
 	if e.savePath != "" && e.committer != nil {
 		e.saveCheck = make(chan struct{}, 1)
 		go e.watchSaved(e.stop)
@@ -305,12 +315,12 @@ func (e *Explorer) StopRefresh() {
 	e.stop = nil
 }
 
-func (e *Explorer) refreshLoop() {
+func (e *Explorer) refreshLoop(stop <-chan struct{}) {
 	t := time.NewTicker(e.interval)
 	defer t.Stop()
 	for {
 		select {
-		case <-e.stop:
+		case <-stop:
 			return
 		case <-t.C:
 			e.doRefresh()
@@ -614,6 +624,7 @@ func (e *Explorer) build() {
 		AddPage("history", e.buildHistoryPage(), true, false).
 		AddPage("saved", e.buildSavedPage(), true, false).
 		AddPage("confirm-save", e.buildSaveConfirm(), false, false).
+		AddPage("trace", e.buildTracePage(), true, false).
 		AddPage("diff", e.buildDiffPage(), true, false).
 		AddPage("monitor", e.buildMonitorPage(), true, false).
 		AddPage("deadman", e.buildDeadmanPage(), true, false).
@@ -852,6 +863,9 @@ func (e *Explorer) handleKey(ev *tcell.EventKey) *tcell.EventKey {
 		return nil
 	case 'W':
 		e.openSaved()
+		return nil
+	case 'T':
+		e.openTrace()
 		return nil
 	case 'D':
 		e.openDiff()
