@@ -662,9 +662,11 @@ func (u *Undo) Resolve(live *model.Ruleset) ([]staged.Op, error) {
 			n := &staged.MoveRules{ChainRef: o.ChainRef, Moves: slices.Clone(o.Moves)}
 			for i := range n.Moves {
 				m := &n.Moves[i]
-				r, rerr := find(m.Rule, true)
-				to, terr := find(m.To, false)
-				if err = errors.Join(rerr, terr); err != nil {
+				var r, to *model.Rule
+				if r, err = find(m.Rule, true); err != nil {
+					break
+				}
+				if to, err = find(m.To, false); err != nil {
 					break
 				}
 				m.Rule = staged.PickedRule{Handle: r.Handle, ID: r.ID}
