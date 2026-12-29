@@ -152,10 +152,11 @@ If non-empty, expose Go's
 .B net/http/pprof
 endpoints on
 .IR addr ,
-which must be a loopback IP and port. Only available in binaries built
-with
+which must be a loopback IP and port. Only available in the
+.B nft\-tui\-pprof
+packages and in binaries built with
 .BR "go build \-tags pprof" ;
-release builds contain no HTTP server and exit with an error. The
+all others contain no HTTP server and exit with an error. The
 endpoint has no authentication and exposes process memory, including the
 ruleset, to every local user. Connect with
 .RS 4

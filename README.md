@@ -126,14 +126,18 @@ lets it issue the nf_tables syscalls.
 | Source | Command |
 |---|---|
 | `.deb` (Debian / Ubuntu) | `sudo dpkg -i nft-tui_<ver>_linux_amd64.deb` |
-| `.rpm` (Fedora / RHEL) | `sudo rpm -i nft-tui-<ver>.linux_amd64.rpm` |
+| `.rpm` (Fedora / RHEL) | `sudo rpm -i nft-tui_<ver>_linux_amd64.rpm` |
+| `.snap` (amd64 / arm64) | `sudo snap install --dangerous --classic nft-tui_<ver>_linux_amd64.snap` |
 | Container | `docker pull ghcr.io/dobrevit/nft-tui:latest` |
 | Static binary | grab the `.tar.gz` from the [release page](https://github.com/dobrevit/nft-tui/releases) and `tar xf`; copy `nft-tui` to `/usr/local/bin` |
 
 The static binary is the lowest-friction option — `CGO_ENABLED=0`,
-runs against any glibc or musl. Every other format is a wrapper
-around the same binary plus the man page, shell completions, and
-example config.
+runs against any glibc or musl. The `.deb` and `.rpm` add the man page,
+shell completions, and example config. The snap has only the binary.
+
+To profile nft-tui, install the `nft-tui-pprof` `.deb` or `.rpm` in place
+of `nft-tui`. It is the same program with the `-pprof` flag compiled in;
+nothing listens unless you pass that flag.
 
 See `nft-tui -help` and `man nft-tui` for the full reference.
 

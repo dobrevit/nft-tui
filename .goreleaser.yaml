@@ -7,7 +7,9 @@
 #   - linux/amd64 and linux/arm64 static binaries
 #   - .tar.gz archives with binary + man page + LICENSE + README
 #   - .deb and .rpm packages installing the binary + gzipped man page
-#   - SHA-256 checksum file + signed if GPG is configured
+#   - the same packages as nft-tui-pprof, with the profiler compiled in
+#   - .snap packages
+#   - SHA-256 checksum file, signed with cosign
 #
 # Phase 6.2 focuses on shipping a usable single binary; per-distro
 # polish (systemd units, polkit rules, etc.) is intentionally out of
@@ -23,7 +25,10 @@ before:
     - go mod verify
 
 builds:
-  - id: nft-tui
+  # Everything below picks its build by id. Without one it would take
+  # both, and the profiler must only end up in the nft-tui-pprof packages.
+  - &build
+    id: nft-tui
     main: ./cmd/nft-tui
     binary: nft-tui
     env:
@@ -40,8 +45,15 @@ builds:
       - -X main.commit={{.Commit}}
       - -X main.date={{.Date}}
 
+  # With the -pprof flag, and so with an HTTP server. See
+  # cmd/nft-tui/pprof_off.go for why the other build leaves it out.
+  - <<: *build
+    id: nft-tui-pprof
+    tags: [pprof]
+
 archives:
   - id: tarball
+    ids: [nft-tui]
     formats: [tar.gz]
     name_template: >-
       {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
@@ -49,11 +61,16 @@ archives:
       - LICENSE*
       - README*
       - man/nft-tui.1
-      - docs/**/*
 
 checksum:
   name_template: 'checksums.txt'
   algorithm: sha256
+  # goreleaser only uploads snaps to the Snap Store, not to the GitHub
+  # release. So they are listed here and under `release`, by name: a
+  # missing one then fails the release, which a wildcard wouldn't.
+  extra_files: &snaps
+    - glob: "dist/nft-tui_{{ .Version }}_linux_amd64.snap"
+    - glob: "dist/nft-tui_{{ .Version }}_linux_arm64.snap"
 
 # Keyless signing via Sigstore / cosign. We sign the checksums file
 # only — verifying it once gives transitive trust over every artifact
@@ -100,7 +117,9 @@ sboms:
       - "${artifact}.sbom.json"
 
 nfpms:
-  - id: deb-rpm
+  - &package
+    id: deb-rpm
+    ids: [nft-tui]
     package_name: nft-tui
     vendor: dobrevit
     homepage: https://github.com/dobrevit/nft-tui
@@ -117,6 +136,12 @@ nfpms:
       - nftables
     suggests:
       - libnftables1
+    conflicts: [nft-tui-pprof]
+    overrides:
+      deb:
+        # Lets dpkg swap the two. Not for rpm, where it means "obsoletes":
+        # an upgrade would then replace one with the other.
+        replaces: [nft-tui-pprof]
     bindir: /usr/bin
     contents:
       - src: man/nft-tui.1
@@ -153,10 +178,25 @@ nfpms:
         file_info:
           mode: 0644
 
+  # Installs the same files, so it takes the place of nft-tui.
+  - <<: *package
+    id: deb-rpm-pprof
+    ids: [nft-tui-pprof]
+    package_name: nft-tui-pprof
+    description: |
+      Terminal UI for inspecting and managing nftables rulesets, built
+      with the -pprof flag for profiling. For everyday use, install
+      nft-tui instead: it has no HTTP server compiled in.
+    conflicts: [nft-tui]
+    overrides:
+      deb:
+        replaces: [nft-tui]
+
 # Container images — one per arch, then a manifest list that joins
 # them under a single tag for `docker pull` of either arch.
 dockers:
   - id: nft-tui-amd64
+    ids: [nft-tui]
     image_templates:
       - "ghcr.io/dobrevit/nft-tui:{{ .Tag }}-amd64"
       - "ghcr.io/dobrevit/nft-tui:v{{ .Major }}-amd64"
@@ -179,6 +219,7 @@ dockers:
       - "--label=org.opencontainers.image.licenses=MIT"
 
   - id: nft-tui-arm64
+    ids: [nft-tui]
     image_templates:
       - "ghcr.io/dobrevit/nft-tui:{{ .Tag }}-arm64"
       - "ghcr.io/dobrevit/nft-tui:v{{ .Major }}-arm64"
@@ -255,19 +296,20 @@ brews:
 
 # Snap package. `classic` confinement is required because nftables
 # management is a host-level capability that strict-confinement
-# can't grant. The .snap file is uploaded to the GitHub release
-# as a downloadable artefact; goreleaser doesn't push to the Snap
+# can't grant. `release.extra_files` below attaches the .snap files
+# to the GitHub release; goreleaser doesn't push to the Snap
 # Store itself — that step is interactive and needs the
 # maintainer's snapcraft login. After a release, push with:
 #
 #     snapcraft login
-#     snapcraft push --release=stable nft-tui_vX.Y.Z_amd64.snap
+#     snapcraft upload --release=stable nft-tui_X.Y.Z_linux_amd64.snap
 #
 # Users can install the artefact directly without the store:
 #
-#     snap install --dangerous --classic nft-tui_vX.Y.Z_amd64.snap
+#     snap install --dangerous --classic nft-tui_X.Y.Z_linux_amd64.snap
 snapcrafts:
   - name: nft-tui
+    ids: [nft-tui]
     summary: Terminal UI for inspecting and managing nftables
     description: |
       nft-tui is an interactive terminal UI for the Linux nftables
@@ -293,6 +335,7 @@ snapcrafts:
 release:
   draft: true
   prerelease: auto
+  extra_files: *snaps
 
 snapshot:
   version_template: "{{ .Version }}-SNAPSHOT-{{ .ShortCommit }}"

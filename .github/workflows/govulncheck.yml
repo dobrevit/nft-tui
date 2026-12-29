@@ -41,3 +41,7 @@ jobs:
       - name: Run govulncheck
         # Fails when our code calls something with a known vulnerability.
         run: govulncheck -show version ./...
+
+      - name: Run govulncheck on the nft-tui-pprof build
+        # Has net/http compiled in, which the normal build doesn't.
+        run: govulncheck -tags pprof ./...

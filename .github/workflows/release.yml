@@ -2,14 +2,15 @@
 #
 # goreleaser reads .goreleaser.yaml at the repo root and produces:
 #   - linux/amd64 + linux/arm64 static binaries (CGO_ENABLED=0)
-#   - tar.gz archives with binary + man page + LICENSE + README + docs
-#   - .deb and .rpm packages (no libc dependency — fully static)
+#   - tar.gz archives with binary + man page + LICENSE + README
+#   - .deb and .rpm packages (no libc dependency — fully static), and
+#     the same as nft-tui-pprof, with the profiler compiled in
 #   - SHA-256 checksum file
 #   - SPDX-JSON SBOMs per archive (via Syft)
 #   - Keyless cosign signature + cert for the checksums file
 #   - Multi-arch container images pushed to ghcr.io/dobrevit/nft-tui
 #   - Homebrew formula (when TAP_GITHUB_TOKEN is set)
-#   - Snap package (uploaded as a release artefact; not pushed to
+#   - Snap packages (uploaded as release artefacts; not pushed to
 #     the Snap Store — that's a separate manual step)
 #
 # Optional secrets:

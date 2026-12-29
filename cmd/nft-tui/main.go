@@ -42,7 +42,7 @@ func main() {
 		theme        = flag.String("theme", "default", "colour theme: "+ui.ThemeNames())
 		columns      = flag.String("columns", "default", "rule-list column preset: "+ui.ColumnPresetNames())
 		logFile      = flag.String("log-file", "", "append diagnostic logs to <path>; empty disables logging entirely (the TUI never writes to stderr)")
-		pprofAddr    = flag.String("pprof", "", "expose net/http/pprof on this loopback address (e.g. 127.0.0.1:6060). Only in binaries built with -tags pprof.")
+		pprofAddr    = flag.String("pprof", "", "expose net/http/pprof on this loopback address (e.g. 127.0.0.1:6060). Only in the nft-tui-pprof packages and binaries built with -tags pprof.")
 		showVersion  = flag.Bool("version", false, "print version information and exit")
 	)
 	flag.Parse()
