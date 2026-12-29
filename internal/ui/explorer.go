@@ -279,10 +279,11 @@ func ruleKey(r *model.Rule) string {
 		r.Chain.Table.Family, r.Chain.Table.Name, r.Chain.Name, r.Handle)
 }
 
-// StartRefresh launches the background ticker that polls for fresh
-// counters. Safe to call once; subsequent calls are no-ops.
+// StartRefresh launches the background loop that fetches the ruleset every
+// interval, if there is one, and whenever TriggerRefresh asks for it. Safe to
+// call once; subsequent calls are no-ops.
 func (e *Explorer) StartRefresh() {
-	if e.fetch == nil || e.interval <= 0 || e.stop != nil {
+	if e.fetch == nil || e.stop != nil {
 		return
 	}
 	e.stop = make(chan struct{})
@@ -317,13 +318,17 @@ func (e *Explorer) StopRefresh() {
 }
 
 func (e *Explorer) refreshLoop(stop <-chan struct{}) {
-	t := time.NewTicker(e.interval)
-	defer t.Stop()
+	var tick <-chan time.Time // without an interval, never
+	if e.interval > 0 {
+		t := time.NewTicker(e.interval)
+		defer t.Stop()
+		tick = t.C
+	}
 	for {
 		select {
 		case <-stop:
 			return
-		case <-t.C:
+		case <-tick:
 			e.doRefresh()
 		case <-e.refreshTrigger:
 			e.doRefresh()
