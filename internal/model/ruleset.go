@@ -51,8 +51,8 @@ type Chain struct {
 	Type     string // "filter" | "nat" | "route"
 	Hook     string // "input" | "output" | "forward" | "prerouting" | "postrouting" | "ingress" | "egress"
 	Priority int32
-	Policy   string // "accept" | "drop"
-	Device   string // netdev/ingress
+	Policy   string   // "accept" | "drop"
+	Devices  []string // netdev family, and ingress of inet
 
 	Rules   []*Rule
 	Comment string
@@ -113,6 +113,9 @@ type Rule struct {
 // The kernel allows no colon in the name of an interface, so this never
 // matches.
 const OffMark = `iifname "nft-tui:off"`
+
+// Disabled reports whether the rule has been disabled with OffMark.
+func (r *Rule) Disabled() bool { return strings.HasPrefix(r.NFT, OffMark) }
 
 // RuleID pins down one rule as it was when we read it. A handle doesn't:
 // reloading a ruleset file recreates its tables, and handles start over

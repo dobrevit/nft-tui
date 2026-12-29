@@ -418,7 +418,7 @@ func outline(rs *model.Ruleset) string {
 	for _, t := range rs.Tables {
 		fmt.Fprintf(&b, "%s %q\n", t.Family, t.Name)
 		for _, c := range t.Chains {
-			fmt.Fprintf(&b, "c %q %q %q %d %q %q\n", c.Name, c.Type, c.Hook, c.Priority, c.Policy, c.Device)
+			fmt.Fprintf(&b, "c %q %q %q %d %q %q\n", c.Name, c.Type, c.Hook, c.Priority, c.Policy, c.Devices)
 		}
 		for _, s := range t.Sets {
 			fmt.Fprintf(&b, "s %q %q %q %v %v %s %q\n", s.Name, s.KeyType, s.DataType, s.IsMap, s.Flags, s.Timeout, s.Comment)

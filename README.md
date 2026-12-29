@@ -96,6 +96,13 @@ Dump the parsed ruleset (no TUI, pipe-friendly):
 $ sudo nft-tui -dump | grep "dport 22"
 ```
 
+As JSON, for scripts (the man page describes the format). For example, what is
+in the set `blocked`:
+
+```sh
+$ sudo nft-tui -dump -json | jq -r '.tables[].sets[] | select(.name == "blocked") | .elements[].key'
+```
+
 Development without privileges, inside an unshared user/net namespace:
 
 ```sh

@@ -69,7 +69,17 @@ for the format.
 .TP
 .B \-dump
 Fetch the ruleset, print a structured summary to stdout, and exit.
-Useful in scripts or smoke tests where the TUI isn't desired.
+Useful for reading, searching and smoke tests where the TUI isn't desired.
+Scripts had better use
+.BR \-json .
+
+.TP
+.B \-json
+Like
+.BR \-dump ,
+which it implies, but print the ruleset as JSON. See
+.B JSON OUTPUT
+for the format.
 
 .TP
 \fB\-refresh\fR \fIduration\fR
@@ -507,15 +517,134 @@ in paths passed to
 and
 .BR :r .
 
+.SH JSON OUTPUT
+.B \-json
+prints one object. Its lists are always there, even if they are empty; other
+fields are left out if there is nothing to say.
+
+.TP
+.B schema
+The version of the format, now 1. It goes up if a field is removed or changes
+its meaning, but not if one is added.
+.TP
+.B fetched_at
+When the ruleset was read, in UTC.
+.TP
+.B tables
+Each has
+.BR family ,
+.BR name ,
+.BR comment ,
+and the lists
+.BR chains ,
+.BR sets ,
+.B maps
+and
+.BR flowtables .
+.TP
+.B chains
+Each has
+.BR name ,
+.BR comment
+and
+.BR rules .
+Base chains also have
+.BR type ,
+.BR hook ,
+.B priority
+(a number),
+.B policy
+and
+.B devices
+(the names of the interfaces, only for
+.B ingress
+and
+.BR egress ).
+.TP
+.B rules
+In the order in which they are applied.
+.B handle
+and
+.B text
+are always there. The text is the rule in nft syntax, without its packet
+counts, so it only changes if the rule does. Then there are
+.BR comment ,
+.B verdict
+(the statement that settles what happens to the packet, such as
+.BR accept ,
+.B jump lan
+or
+.BR masquerade ),
+.B counter
+(with
+.B packets
+and
+.BR bytes ),
+.B disabled
+(true if the rule was disabled with
+.BR nft-tui ;
+its text begins with a condition that never holds) and
+.B partial
+(true if
+.B nft-tui
+could not decode all of the rule, so that the text has a placeholder such as
+.B <expr:socket>
+in it).
+.TP
+.B sets, maps
+.BR name ,
+.BR comment ,
+.B type
+(of the elements, or a map's keys),
+.B value_type
+(maps only),
+.B flags
+(a list of
+.BR constant ,
+.BR dynamic ,
+.B interval
+and
+.BR timeout ),
+.B timeout_ms
+and
+.BR elements ,
+each with
+.BR key ,
+.B value
+(maps only),
+.BR comment ,
+.BR counter ,
+.B timeout_ms
+(if it isn't the set's) and
+.B expires_ms
+(what is left of it). All times are in milliseconds. Sets that are part of a
+rule, such as
+.BR "{ 22, 80 }" ,
+are only in its text.
+.TP
+.B flowtables
+.BR name ,
+.BR hook ,
+.B priority
+and
+.BR devices .
+
+.PP
+Not included are named counters, quotas, limits and the like. For those, and
+for rules taken apart into their conditions, see
+.BR "nft \-j list ruleset" .
+
 .SH EXIT STATUS
 .TP
 .B 0
 Normal exit (q / Ctrl-C).
 .TP
 .B 1
-Could not open the netlink connection, or
+Could not open the netlink connection, read the ruleset, or write the
+output of
 .B \-dump
-encountered a fatal error.
+and
+.BR \-json .
 .TP
 .B 2
 Invalid argument (e.g. unknown
@@ -549,6 +678,15 @@ Dump the parsed ruleset (no TUI, ideal for piping to grep / diff):
 .RS 4
 .EX
 $ sudo nft-tui \-dump | grep "dport 22"
+.EE
+.RE
+
+List the rules that have dropped something, with their chain:
+.RS 4
+.EX
+$ sudo nft-tui \-dump \-json | jq \-r '.tables[].chains[] | .name as $chain
+    | .rules[] | select(.verdict == "drop" and .counter.packets > 0)
+    | "\e($chain): \e(.text)"'
 .EE
 .RE
 

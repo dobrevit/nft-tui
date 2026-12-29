@@ -92,8 +92,6 @@ func newChecker(t *model.Table) *checker {
 	return c
 }
 
-func disabled(r *model.Rule) bool { return strings.HasPrefix(r.NFT, model.OffMark) }
-
 // facts looks into a chain, and those it leads to.
 func (c *checker) facts(name string) chainFacts {
 	if f := c.about[name]; f != nil {
@@ -160,7 +158,7 @@ func (c *checker) rules(ch *model.Chain) []Finding {
 		same = map[string]*model.Rule{}
 	)
 	for i, r := range ch.Rules {
-		if disabled(r) {
+		if r.Disabled() {
 			continue
 		}
 		p := c.parsed[r]

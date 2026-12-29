@@ -74,6 +74,10 @@ func (c *Conn) ListRuleset() (*model.Ruleset, error) {
 		return nil, err
 	}
 	c.texts.update(raw)
+	more, err := dumpDetails()
+	if err != nil {
+		return nil, err
+	}
 
 	rs := &model.Ruleset{FetchedAt: time.Now()}
 
@@ -83,7 +87,7 @@ func (c *Conn) ListRuleset() (*model.Ruleset, error) {
 			return nil, fmt.Errorf("list tables (family=%s): %w", familyName(fam), err)
 		}
 		for _, t := range tables {
-			mt, err := c.readTable(t, fam, raw)
+			mt, err := c.readTable(t, fam, raw, more)
 			if err != nil {
 				return nil, err
 			}
@@ -104,11 +108,12 @@ func (c *Conn) ListRuleset() (*model.Ruleset, error) {
 // readTable fetches one table's sets (with elements) and chains (with rules).
 // Sets are fetched first so the rule renderer can resolve anonymous-set
 // lookups against their element lists.
-func (c *Conn) readTable(t *nftables.Table, fam nftables.TableFamily, raw map[ruleKey]rawRule) (*model.Table, error) {
+func (c *Conn) readTable(t *nftables.Table, fam nftables.TableFamily, raw map[ruleKey]rawRule, more map[objectKey]details) (*model.Table, error) {
 	mt := &model.Table{
 		Family: model.Family(familyName(fam)),
 		Name:   t.Name,
 	}
+	mt.Comment = more[objectKey{mt.Family, "", t.Name}].comment
 
 	sets, err := c.c.GetSets(t)
 	if err != nil {
@@ -154,7 +159,7 @@ func (c *Conn) readTable(t *nftables.Table, fam nftables.TableFamily, raw map[ru
 		if ch.Table.Name != t.Name {
 			continue
 		}
-		mc := convertChain(ch, mt)
+		mc := convertChain(ch, mt, more[objectKey{mt.Family, t.Name, ch.Name}])
 		rules, err := c.c.GetRules(t, ch)
 		if err != nil {
 			return nil, fmt.Errorf("list rules (%s/%s/%s): %w",
@@ -244,14 +249,15 @@ func (c *Conn) readSet(s *nftables.Set, t *model.Table) (*model.Set, []nftables.
 	return ms, els, nil
 }
 
-func convertChain(c *nftables.Chain, t *model.Table) *model.Chain {
+func convertChain(c *nftables.Chain, t *model.Table, more details) *model.Chain {
 	mc := &model.Chain{
-		Table: t,
-		Name:  c.Name,
+		Table:   t,
+		Name:    c.Name,
+		Comment: more.comment,
 	}
 	if c.Hooknum != nil {
 		mc.IsBase = true
-		mc.Hook = hookName(*c.Hooknum)
+		mc.Hook = hookName(t.Family, uint32(*c.Hooknum))
 		mc.Type = string(c.Type)
 		if c.Priority != nil {
 			mc.Priority = int32(*c.Priority)
@@ -264,7 +270,7 @@ func convertChain(c *nftables.Chain, t *model.Table) *model.Chain {
 				mc.Policy = "drop"
 			}
 		}
-		mc.Device = c.Device
+		mc.Devices = more.devices
 	}
 	return mc
 }
@@ -321,27 +327,6 @@ func convertRule(r *nftables.Rule, ch *model.Chain, sets map[string]*model.Set, 
 	}
 	mr.RebuildSearchKey()
 	return mr
-}
-
-// hookName converts a kernel hook number to its nft name.
-func hookName(h nftables.ChainHook) string {
-	switch h {
-	case *nftables.ChainHookPrerouting:
-		return "prerouting"
-	case *nftables.ChainHookInput:
-		return "input"
-	case *nftables.ChainHookForward:
-		return "forward"
-	case *nftables.ChainHookOutput:
-		return "output"
-	case *nftables.ChainHookPostrouting:
-		return "postrouting"
-	case *nftables.ChainHookIngress:
-		return "ingress"
-	case *nftables.ChainHookEgress:
-		return "egress"
-	}
-	return fmt.Sprintf("hook<%d>", h)
 }
 
 func familyName(f nftables.TableFamily) string {
