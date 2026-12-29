@@ -149,7 +149,7 @@ func (e *Explorer) buildSavedPage() tview.Primitive {
 	attachTextViewScrollHints(e.savedDiff)
 	e.savedHint = tview.NewTextView().SetDynamicColors(true).SetWordWrap(true)
 	footer := tview.NewTextView().SetDynamicColors(true).
-		SetText("[yellow]F2[-] save   [yellow]Space[-] what to do with the table   [yellow]R[-] reload   [yellow]Tab[-] pane   [yellow]Esc[-] back")
+		SetText("[accent]F2[-] save   [accent]Space[-] what to do with the table   [accent]R[-] reload   [accent]Tab[-] pane   [accent]Esc[-] back")
 
 	e.savedLayout = tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(e.savedTable, 0, 2, true).
@@ -205,14 +205,14 @@ func (e *Explorer) savedInputCapture(ev *tcell.EventKey) *tcell.EventKey {
 // openSaved shows the page and starts comparing.
 func (e *Explorer) openSaved() {
 	if e.committer == nil || e.savePath == "" {
-		e.notify("[yellow]there is no file to save to: see -save-file[-]")
+		e.notify("[warn]there is no file to save to: see -save-file[-]")
 		return
 	}
 	e.saved, e.saveRows = nil, nil
 	e.savedLayout.SetTitle(" Live ruleset and " + esc(e.savePath) + " ")
 	e.savedTable.Clear()
 	e.savedDiff.SetText("").SetTitle("")
-	e.setSavedHint("[gray]comparing…[-]")
+	e.setSavedHint("[muted]comparing…[-]")
 	e.pages.ShowPage("saved")
 	e.app.SetFocus(e.savedTable)
 	e.saveRun++
@@ -238,7 +238,7 @@ func (e *Explorer) openSaved() {
 // showSaved fills the page.
 func (e *Explorer) showSaved(s *nft.Saved, rows []nft.SaveRow, boot string, err error) {
 	if err != nil {
-		e.setSavedHint("[red]can't compare: " + escLines(err.Error()) + "[-]")
+		e.setSavedHint("[bad]can't compare: " + escLines(err.Error()) + "[-]")
 		return
 	}
 	e.saved, e.saveRows, e.saveBoot = s, rows, boot
@@ -285,16 +285,16 @@ func (e *Explorer) refreshSaved() {
 		if t.Problem != "" {
 			notes = append(notes, "can't be saved: "+t.Problem)
 		}
-		color := tcell.ColorWhite
+		color := theme.Foreground
 		if !r.Changes() {
-			color = tcell.ColorGray
+			color = theme.Muted
 		}
 		for col, text := range []string{saveChoice(r), t.Ref(), state, strings.Join(notes, "; ")} {
 			e.savedTable.SetCell(i+1, col, dataCell(esc(text)).SetTextColor(color))
 		}
 	}
 	if len(e.saveRows) == 0 {
-		e.savedTable.SetCell(1, 0, dataCell("[gray]<no tables>[-]"))
+		e.savedTable.SetCell(1, 0, dataCell("[muted]<no tables>[-]"))
 	}
 	row, _ := e.savedTable.GetSelection()
 	e.showSavedDiff(row - 1)
@@ -326,7 +326,7 @@ func (e *Explorer) showSavedDiff(i int) {
 	r := &e.saveRows[i]
 	e.savedDiff.SetTitle(" What changes in the file: " + esc(model.Printable(r.Table().Ref())) + " ")
 	if !r.Changes() {
-		e.savedDiff.SetText("[gray]nothing[-]")
+		e.savedDiff.SetText("[muted]nothing[-]")
 		return
 	}
 	var b strings.Builder
@@ -334,11 +334,11 @@ func (e *Explorer) showSavedDiff(i int) {
 		text := esc(strings.ReplaceAll(line.Text, "\t", "  "))
 		switch line.Op {
 		case '+':
-			b.WriteString("[green]+" + text + "[-]\n")
+			b.WriteString("[good]+" + text + "[-]\n")
 		case '-':
-			b.WriteString("[red]-" + text + "[-]\n")
+			b.WriteString("[bad]-" + text + "[-]\n")
 		case '@':
-			b.WriteString("[gray] …[-]\n")
+			b.WriteString("[muted] …[-]\n")
 		default:
 			b.WriteString(" " + text + "\n")
 		}
@@ -350,14 +350,14 @@ func (e *Explorer) showSavedDiff(i int) {
 func (e *Explorer) savedNotes() []string {
 	s := e.saved
 	var out []string
-	warn := func(text string) { out = append(out, "[yellow]"+esc(text)+"[-]") }
+	warn := func(text string) { out = append(out, "[warn]"+esc(text)+"[-]") }
 	switch {
 	case !s.Exists:
-		out = append(out, "[gray]The file doesn't exist yet.[-]")
+		out = append(out, "[muted]The file doesn't exist yet.[-]")
 	case s.Broken != "":
 		warn("nft can't load the file as it is: " + s.Broken)
 	case !nft.Differs(e.saveRows) && !slices.ContainsFunc(e.saveRows, keepsOld):
-		out = append(out, "[green]The file is up to date.[-]")
+		out = append(out, "[good]The file is up to date.[-]")
 	}
 	if e.saveBoot != "" {
 		warn(e.saveBoot + ", so the file isn't loaded at boot.")
@@ -366,7 +366,7 @@ func (e *Explorer) savedNotes() []string {
 		warn("Lost from the file when saving: " + strings.Join(s.Loses, ", ") + ". A copy is kept.")
 	}
 	if s.Flushes && slices.ContainsFunc(e.saveRows, func(r nft.SaveRow) bool { return r.Result() == nil && r.Live != nil }) {
-		out = append(out, "[gray]Reloading the file removes the tables that aren't in it: it has flush ruleset.[-]")
+		out = append(out, "[muted]Reloading the file removes the tables that aren't in it: it has flush ruleset.[-]")
 	}
 	temporary := 0
 	var interfaces []string
@@ -377,7 +377,7 @@ func (e *Explorer) savedNotes() []string {
 		}
 	}
 	if temporary > 0 {
-		out = append(out, fmt.Sprintf("[gray]Not saved: %d element(s) that expire.[-]", temporary))
+		out = append(out, fmt.Sprintf("[muted]Not saved: %d element(s) that expire.[-]", temporary))
 	}
 	if len(interfaces) > 0 {
 		slices.Sort(interfaces)
@@ -399,7 +399,7 @@ func (e *Explorer) setSavedHint(lines ...string) {
 }
 
 func (e *Explorer) requestSave() {
-	refuse := func(why string) { e.setSavedHint("[yellow]" + esc(why) + "[-]") }
+	refuse := func(why string) { e.setSavedHint("[warn]" + esc(why) + "[-]") }
 	switch {
 	case e.saved == nil:
 		return // still comparing, or that failed
@@ -437,7 +437,7 @@ func (e *Explorer) requestSave() {
 func (e *Explorer) save() {
 	s, rows := e.saved, slices.Clone(e.saveRows)
 	e.saved = nil // no second time
-	e.setSavedHint("[gray]saving…[-]")
+	e.setSavedHint("[muted]saving…[-]")
 	e.saveRun++
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
@@ -450,14 +450,14 @@ func (e *Explorer) save() {
 func (e *Explorer) finishSave(s *nft.Saved, rows []nft.SaveRow, backup string, err error) {
 	incomplete := ""
 	if errors.As(err, new(*nft.AuditError)) {
-		incomplete, err = "  [red]but it isn't in the audit log[-]", nil
+		incomplete, err = "  [bad]but it isn't in the audit log[-]", nil
 	}
 	if err != nil {
 		slog.Error("save failed", "path", s.Path, "err", err.Error())
 		e.saved = s
-		hint := "[red]" + escLines(err.Error()) + "[-]"
+		hint := "[bad]" + escLines(err.Error()) + "[-]"
 		if errors.Is(err, nft.ErrSavedChanged) {
-			hint = "[red]Not saved: " + esc(err.Error()) + ".[-] Press R to compare again."
+			hint = "[bad]Not saved: " + esc(err.Error()) + ".[-] Press R to compare again."
 		}
 		e.setSavedHint(hint)
 		return
@@ -469,7 +469,7 @@ func (e *Explorer) finishSave(s *nft.Saved, rows []nft.SaveRow, backup string, e
 		e.pages.HidePage("saved")
 		e.app.SetFocus(e.tree)
 	}
-	msg := "[green]saved to " + esc(s.Path) + "[-]" + incomplete
+	msg := "[good]saved to " + esc(s.Path) + "[-]" + incomplete
 	if backup != "" {
 		msg += "  old: " + esc(filepath.Base(backup))
 	}

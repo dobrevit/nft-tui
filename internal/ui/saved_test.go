@@ -25,7 +25,7 @@ func savedExplorer(t *testing.T) *Explorer {
 	e, _ := testExplorer(true)
 	e.savePath = "/x/nftables.conf"
 	s := &nft.Saved{Path: "/x/nftables.conf", Exists: true, Loses: []string{"2 comments"}}
-	s.Tables = []nft.TableText{savedText("same", ""), savedText("changed", "\tchain c {\n\t\tdrop [red]\n\t}\n"), savedText("gone", "")}
+	s.Tables = []nft.TableText{savedText("same", ""), savedText("changed", "\tchain c {\n\t\tdrop [bad]\n\t}\n"), savedText("gone", "")}
 	live := []nft.TableText{savedText("same", ""), savedText("changed", "\tchain c {\n\t\taccept\n\t}\n"), savedText("new", "")}
 	live[1].Temporary = 3
 	e.pages.ShowPage("saved")
@@ -55,7 +55,7 @@ func TestSavedPage(t *testing.T) {
 	if row, _ := e.savedTable.GetSelection(); row != 2 {
 		t.Errorf("row %d selected, not the first that differs", row)
 	}
-	if got := e.savedDiff.GetText(true); !strings.Contains(got, "-    drop [red]\n+    accept\n") {
+	if got := e.savedDiff.GetText(true); !strings.Contains(got, "-    drop [bad]\n+    accept\n") {
 		t.Errorf("diff\n%s", got)
 	}
 	hint := e.savedHint.GetText(true)
@@ -113,8 +113,8 @@ func TestSaveAsksFirst(t *testing.T) {
 	}
 
 	e = savedExplorer(t)
-	e.showSaved(nil, nil, "", errors.New("[red]why"))
-	if !strings.Contains(e.savedHint.GetText(true), "[red]why") {
+	e.showSaved(nil, nil, "", errors.New("[bad]why"))
+	if !strings.Contains(e.savedHint.GetText(true), "[bad]why") {
 		t.Errorf("hint %s", e.savedHint.GetText(true))
 	}
 	e.saved = nil

@@ -60,16 +60,7 @@ as root inside a throwaway VM.
 
 The roadmap in [docs/06-roadmap.md](docs/06-roadmap.md) is shipped;
 the open items live in [docs/07-deferred.md](docs/07-deferred.md).
-The "Open v1.1+ ideas" section there is the friendliest pickup list:
-
-- **nft text → form fields parser** so the form editor can prefill
-  on Edit (modeEdit currently defaults to raw mode)
-- **Theme-driven dynamic-colour tags** — plumb the semantic
-  `Accent`/`Good`/`Bad`/`Warning` colours through render helpers
-- **Per-host config file** (`~/.config/nft-tui/config.toml`) for
-  default theme / columns / refresh / audit dir
-
-Smaller good-first-issues:
+Good first issues:
 
 - More renderer cases — anything that surfaces as `<expr:T>` in
   `nft-tui -dump` is fair game. See `internal/nft/render.go`.
@@ -79,6 +70,9 @@ Smaller good-first-issues:
 
 ## Code conventions
 
+- **Colours** come from the theme: `[bad]…[-]` in text, `theme.Bad` in
+  code, see `internal/ui/theme.go`. A test rejects any others, and draws
+  every page in every theme to check that all of it can be read.
 - **`gofmt`** is mandatory. The pre-commit hook (or `make precommit`)
   runs it for you; CI rejects unformatted code.
 - **`go vet ./...`** must be clean.

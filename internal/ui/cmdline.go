@@ -222,17 +222,17 @@ func (e *Explorer) runSnapshotCommand(path string) {
 		return
 	}
 	if e.committer == nil {
-		e.setStatus("[red]no committer configured[-]")
+		e.setStatus("[bad]no committer configured[-]")
 		return
 	}
 	target := expandTilde(path)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := e.committer.Snapshot(ctx, target); err != nil {
-		e.setStatus("[red]snapshot failed: " + esc(err.Error()) + "[-]")
+		e.setStatus("[bad]snapshot failed: " + esc(err.Error()) + "[-]")
 		return
 	}
-	e.setStatus("[green]snapshot written to " + esc(target) + "[-]")
+	e.setStatus("[good]snapshot written to " + esc(target) + "[-]")
 }
 
 // runRestoreCommand routes `:r <path>` into the dead-man's switch
@@ -240,7 +240,7 @@ func (e *Explorer) runSnapshotCommand(path string) {
 // snapshot, the 60-second countdown, and the auto-rollback.
 func (e *Explorer) runRestoreCommand(path string) {
 	if path == "" {
-		e.setStatus("[yellow]:r needs a path, e.g. `:r ~/snap.nft`[-]")
+		e.setStatus("[warn]:r needs a path, e.g. `:r ~/snap.nft`[-]")
 		return
 	}
 	e.requestRestore(expandTilde(path))

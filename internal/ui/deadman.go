@@ -72,7 +72,7 @@ func (e *Explorer) deadmanInputCapture(ev *tcell.EventKey) *tcell.EventKey {
 	switch e.deadman.phase {
 	case dmConfirm:
 		if ev.Key() == tcell.KeyEscape {
-			e.closeDeadman("[yellow]restore cancelled[-]")
+			e.closeDeadman("[warn]restore cancelled[-]")
 			return nil
 		}
 		if ev.Rune() == 'y' || ev.Rune() == 'Y' {
@@ -92,7 +92,7 @@ func (e *Explorer) deadmanInputCapture(ev *tcell.EventKey) *tcell.EventKey {
 		}
 	case dmError:
 		if ev.Key() == tcell.KeyEscape {
-			e.closeDeadman("[red]rollback errored — see audit dir for the rollback file[-]")
+			e.closeDeadman("[bad]rollback errored — see audit dir for the rollback file[-]")
 			return nil
 		}
 	}
@@ -106,14 +106,14 @@ func (e *Explorer) requestRestore(snapshotPath string) {
 	// Check the mode, not just the committer: one is always configured
 	// (`:w` needs it), and a restore flushes the whole ruleset.
 	if !e.writeMode || e.committer == nil {
-		e.setStatus("[red]read-only mode — start with --write to restore[-]")
+		e.setStatus("[bad]read-only mode — start with --write to restore[-]")
 		return
 	}
 	if e.deadman == nil {
 		e.deadman = &deadmanState{}
 	}
 	if e.deadman.phase != dmIdle && e.deadman.phase != dmDone {
-		e.setStatus("[yellow]a restore is already in progress[-]")
+		e.setStatus("[warn]a restore is already in progress[-]")
 		return
 	}
 	e.deadman = &deadmanState{
@@ -181,21 +181,21 @@ func (e *Explorer) finishGuard(r nft.GuardResult) {
 	msg := ""
 	switch r.Outcome {
 	case nft.GuardConfirmed:
-		msg = "[green]restore confirmed — rollback file retained at " + esc(e.deadman.rollbackPath) + "[-]"
+		msg = "[good]restore confirmed — rollback file retained at " + esc(e.deadman.rollbackPath) + "[-]"
 	case nft.GuardCancelled:
-		msg = "[yellow]restore cancelled — rolled back[-]"
+		msg = "[warn]restore cancelled — rolled back[-]"
 	case nft.GuardExpired:
-		msg = "[yellow]dead-man's switch fired — auto-rolled back[-]"
+		msg = "[warn]dead-man's switch fired — auto-rolled back[-]"
 	case nft.GuardRollbackFailed:
 	default:
-		msg = "[red]restore aborted — previous ruleset in place: " + esc(r.Err.Error()) + "[-]"
+		msg = "[bad]restore aborted — previous ruleset in place: " + esc(r.Err.Error()) + "[-]"
 		if !r.RolledBack {
 			e.closeDeadman(msg)
 			return
 		}
 	}
 	if n := e.staged.Len(); n > 0 {
-		msg += fmt.Sprintf("  [yellow]%d staged change(s) dropped: rule handles have changed[-]", n)
+		msg += fmt.Sprintf("  [warn]%d staged change(s) dropped: rule handles have changed[-]", n)
 	}
 	e.rulesetReplaced(r, msg)
 }
@@ -212,7 +212,7 @@ func (e *Explorer) rulesetReplaced(r nft.GuardResult, msg string) {
 	if r.Outcome == nft.GuardRollbackFailed {
 		e.deadman.phase = dmError
 		e.showDeadman()
-		e.setStatus("[red]rollback FAILED: " + esc(r.Err.Error()) + "[-]")
+		e.setStatus("[bad]rollback FAILED: " + esc(r.Err.Error()) + "[-]")
 		return
 	}
 	e.closeDeadman(msg)
@@ -266,16 +266,16 @@ func (e *Explorer) renderDeadman() {
 		e.deadmanView.SetText(fmt.Sprintf(
 			"[::b]Restore the ruleset from a snapshot?[::-]\n\n"+
 				"  source: %s\n\n"+
-				"This will [red]flush every table[-] and then apply the file as a\n"+
+				"This will [bad]flush every table[-] and then apply the file as a\n"+
 				"single nft transaction. A rollback snapshot of the [::b]current[::-]\n"+
 				"state is captured first; if you don't confirm within %.0fs you\n"+
 				"will be automatically rolled back.\n\n"+
-				"  [yellow]Y[-] apply (with auto-rollback)        [yellow]Esc[-] cancel",
+				"  [accent]Y[-] apply (with auto-rollback)        [accent]Esc[-] cancel",
 			esc(e.deadman.snapshotPath), deadmanWindow.Seconds()))
 
 	case dmApply:
 		e.deadmanView.SetText(
-			"[gray]" + what + ": taking rollback snapshot, then nft -f…[-]")
+			"[muted]" + what + ": taking rollback snapshot, then nft -f…[-]")
 
 	case dmCountdown:
 		remaining := time.Until(e.deadman.guard.Deadline()).Round(time.Second)
@@ -288,18 +288,18 @@ func (e *Explorer) renderDeadman() {
 				"%s"+
 				"  rollback: %s\n\n"+
 				"  %s   %s remaining\n\n"+
-				"  [yellow]Y[-] keep new ruleset    [yellow]Esc[-] roll back now\n\n"+
-				"[gray]Before you press Y, check that you can still open a new connection.[-]",
+				"  [accent]Y[-] keep new ruleset    [accent]Esc[-] roll back now\n\n"+
+				"[muted]Before you press Y, check that you can still open a new connection.[-]",
 			what, deadmanWindow.Seconds(), source, esc(e.deadman.rollbackPath),
 			bar, remaining))
 
 	case dmError:
 		e.deadmanView.SetText(fmt.Sprintf(
-			"[red]ROLLBACK FAILED[-]\n\n"+
+			"[bad]ROLLBACK FAILED[-]\n\n"+
 				"The dead-man's switch tried to restore the previous state but\n"+
 				"nft -f returned an error. The rollback file is preserved at:\n\n"+
 				"  %s\n\n"+
-				"Investigate manually. Press [yellow]Esc[-] to dismiss this overlay.",
+				"Investigate manually. Press [accent]Esc[-] to dismiss this overlay.",
 			esc(e.deadman.rollbackPath)))
 	}
 }
@@ -318,12 +318,12 @@ func countdownBar(remaining, total time.Duration) string {
 	if filled > width {
 		filled = width
 	}
-	colour := "[green]"
+	colour := "[good]"
 	switch {
 	case remaining <= 5*time.Second:
-		colour = "[red]"
+		colour = "[bad]"
 	case remaining <= 15*time.Second:
-		colour = "[yellow]"
+		colour = "[warn]"
 	}
 	bar := colour
 	for i := 0; i < width; i++ {

@@ -36,7 +36,7 @@ func (e *Explorer) buildChecksPage() tview.Primitive {
 	attachTextViewScrollHints(p.detail)
 	p.hint = tview.NewTextView().SetDynamicColors(true).SetWordWrap(true)
 	footer := tview.NewTextView().SetDynamicColors(true).
-		SetText("[yellow]Enter[-] go there   [yellow]b[-] go to the rule before it   [yellow]Space[-] no hits on/off   [yellow]Esc[-] back")
+		SetText("[accent]Enter[-] go there   [accent]b[-] go to the rule before it   [accent]Space[-] no hits on/off   [accent]Esc[-] back")
 
 	page := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(p.table, 0, 3, true).
@@ -138,21 +138,21 @@ func (e *Explorer) refreshChecks() {
 		case f.Set != nil:
 			what = fmt.Sprintf("%d element(s)", len(f.Set.Elements))
 		}
-		color := tcell.ColorWhite
+		color := theme.Foreground
 		switch f.Kind {
 		case check.NeverRuns:
-			color = tcell.ColorRed
+			color = theme.Bad
 		case check.Redundant, check.Repeated:
-			color = tcell.ColorYellow
+			color = theme.Warning
 		case check.NoHits:
-			color = tcell.ColorGray
+			color = theme.Muted
 		}
 		for col, text := range []string{f.Kind.String(), findingPlace(f), what} {
 			p.table.SetCell(i+1, col, tview.NewTableCell(esc(text)).SetTextColor(color))
 		}
 	}
 	if len(p.shown) == 0 {
-		p.table.SetCell(1, 0, tview.NewTableCell("[green]nothing found[-]"))
+		p.table.SetCell(1, 0, tview.NewTableCell("[good]nothing found[-]"))
 	}
 
 	var title []string
@@ -171,7 +171,7 @@ func (e *Explorer) refreshChecks() {
 func (e *Explorer) checksNotes() []string {
 	var out []string
 	if n := e.staged.Len(); n > 0 {
-		out = append(out, fmt.Sprintf("[yellow]These are the live rules, without your %d staged change(s).[-]", n))
+		out = append(out, fmt.Sprintf("[warn]These are the live rules, without your %d staged change(s).[-]", n))
 	}
 	uncounted := 0
 	for _, r := range e.ruleIdx {
@@ -180,7 +180,7 @@ func (e *Explorer) checksNotes() []string {
 		}
 	}
 	if uncounted > 0 {
-		out = append(out, fmt.Sprintf("[gray]%d rule(s) have no counter, so there is no telling if they get hits: C adds one.[-]", uncounted))
+		out = append(out, fmt.Sprintf("[muted]%d rule(s) have no counter, so there is no telling if they get hits: C adds one.[-]", uncounted))
 	}
 	return out
 }
@@ -196,11 +196,11 @@ func (e *Explorer) showFinding(i int) {
 	b.WriteString(esc(f.Text) + "\n")
 	for _, r := range []*model.Rule{f.By, f.Rule} {
 		if r != nil {
-			fmt.Fprintf(&b, "[gray]#%d[-] %s\n", r.Handle, esc(nft.WithoutCounts(r.NFT)))
+			fmt.Fprintf(&b, "[muted]#%d[-] %s\n", r.Handle, esc(nft.WithoutCounts(r.NFT)))
 		}
 	}
 	if owner := nft.TableOwner(f.Table.Name); owner != "" {
-		fmt.Fprintf(&b, "[yellow]%s manages this table, so it may undo your changes.[-]\n", owner)
+		fmt.Fprintf(&b, "[warn]%s manages this table, so it may undo your changes.[-]\n", owner)
 	}
 	p.detail.SetText(b.String()).ScrollToBeginning()
 }

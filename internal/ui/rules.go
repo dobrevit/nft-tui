@@ -135,12 +135,12 @@ func (e *Explorer) ruleToChange() *model.Rule {
 	r := e.selectedRule()
 	switch {
 	case r == nil:
-		e.notify("[yellow]no rule selected[-]")
+		e.notify("[warn]no rule selected[-]")
 	case e.fate(r) != "":
-		e.notify(fmt.Sprintf("[yellow]rule #%d is %s — press D to review or unstage[-]", r.Handle, e.fate(r)))
+		e.notify(fmt.Sprintf("[warn]rule #%d is %s — press D to review or unstage[-]", r.Handle, e.fate(r)))
 	case r.HasUnknownExpr:
 		// Writing it again would fail, or lose what we can't show.
-		e.notify(fmt.Sprintf("[yellow]rule #%d has clauses nft-tui can't decode, so it can't be rewritten[-]", r.Handle))
+		e.notify(fmt.Sprintf("[warn]rule #%d has clauses nft-tui can't decode, so it can't be rewritten[-]", r.Handle))
 	default:
 		return r
 	}
@@ -154,24 +154,24 @@ func (e *Explorer) moveRule(by int) {
 		return
 	}
 	if e.filter != "" || e.ruleSort != ruleSortNatural || e.ruleSortReverse {
-		e.notify("[yellow]rules are filtered or sorted — clear that first to see where the rule goes[-]")
+		e.notify("[warn]rules are filtered or sorted — clear that first to see where the rule goes[-]")
 		return
 	}
 	for _, op := range e.staged.Ops() {
 		if op, ok := op.(*staged.InsertRule); ok && ofChain(op, r.Chain) && op.Rules()[0] == picked(r) {
-			e.notify(fmt.Sprintf("[yellow]a staged rule goes next to #%d — commit or unstage that first[-]", r.Handle))
+			e.notify(fmt.Sprintf("[warn]a staged rule goes next to #%d — commit or unstage that first[-]", r.Handle))
 			return
 		}
 	}
 	order, moved, ok := e.stagedOrder(r.Chain)
 	if !ok {
-		e.notify("[yellow]rules changed since you moved some here — press D to unstage that[-]")
+		e.notify("[warn]rules changed since you moved some here — press D to unstage that[-]")
 		return
 	}
 	from := slices.Index(order, r)
 	to := from + by
 	if to < 0 || to >= len(order) {
-		e.notify(fmt.Sprintf("[yellow]rule #%d is %s already[-]", r.Handle, map[bool]string{true: "first", false: "last"}[to < 0]))
+		e.notify(fmt.Sprintf("[warn]rule #%d is %s already[-]", r.Handle, map[bool]string{true: "first", false: "last"}[to < 0]))
 		return
 	}
 	order[from], order[to] = order[to], order[from]
@@ -340,7 +340,7 @@ func (e *Explorer) changeRule(f func(body, was string) (text, done string, err e
 	was, wasComment := ruleText(r)
 	body, done, err := f(body, was)
 	if err != nil {
-		e.notify("[yellow]" + esc(err.Error()) + "[-]")
+		e.notify("[warn]" + esc(err.Error()) + "[-]")
 		return
 	}
 	if normaliseBody(body) == normaliseBody(was) && comment == wasComment {
@@ -466,10 +466,10 @@ func (e *Explorer) putRule() {
 	case !e.canWrite():
 		return
 	case e.copied == nil:
-		e.notify("[yellow]nothing to put here — press y on a rule to copy it first[-]")
+		e.notify("[warn]nothing to put here — press y on a rule to copy it first[-]")
 		return
 	case e.currentChain == nil:
-		e.notify("[yellow]select the chain to put the copied rule in[-]")
+		e.notify("[warn]select the chain to put the copied rule in[-]")
 		return
 	case r == nil:
 		e.openEditorAdd(e.currentChain)
@@ -486,13 +486,13 @@ func (e *Explorer) rowMark(r *model.Rule, moved map[*model.Rule]bool) (mark stri
 	off := strings.HasPrefix(body, model.OffMark)
 	switch {
 	case e.fate(r) != "":
-		return "- ", tcell.ColorRed, true
+		return "- ", theme.Bad, true
 	case moved[r]:
-		return "↕ ", tcell.ColorYellow, true
+		return "↕ ", theme.Warning, true
 	case changed:
-		return "~ ", tcell.ColorYellow, true
+		return "~ ", theme.Warning, true
 	case off:
-		return "off ", tcell.ColorGray, true
+		return "off ", theme.Muted, true
 	}
 	return "", 0, false
 }

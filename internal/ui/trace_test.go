@@ -194,7 +194,7 @@ func TestTracePage(t *testing.T) {
 		t.Errorf("on row %d", row)
 	}
 	e.trace.packets.Select(3, 0)
-	if got := stepCells(e); got != "[gray]<no chain saw it>[-]||" {
+	if got := stepCells(e); got != "[muted]<no chain saw it>[-]||" {
 		t.Errorf("got\n%s", got)
 	}
 

@@ -337,7 +337,7 @@ func (e *Explorer) doRefresh() {
 	e.app.QueueUpdateDraw(func() {
 		if err != nil {
 			slog.Warn("refresh failed", "err", err.Error())
-			e.setStatus("[red]refresh error: " + esc(err.Error()) + "[-]")
+			e.setStatus("[bad]refresh error: " + esc(err.Error()) + "[-]")
 			return
 		}
 		// Verbose by design — operators turn on the log file for
@@ -482,7 +482,7 @@ func (e *Explorer) FullRebuild() {
 	}
 	rs, err := e.fetch()
 	if err != nil {
-		e.setStatus("[red]rebuild failed: " + esc(err.Error()) + "[-]")
+		e.setStatus("[bad]rebuild failed: " + esc(err.Error()) + "[-]")
 		return
 	}
 	e.rebuildPreservingSelection(rs)
@@ -553,19 +553,19 @@ func (e *Explorer) rebuildPreservingSelection(rs *model.Ruleset) {
 		}
 		e.detail.SwitchToPage("info")
 		e.info.SetText(fmt.Sprintf(
-			"[yellow]The %s %s %s no longer exists.[-]", prev.kind, prev.family, esc(where)))
+			"[warn]The %s %s %s no longer exists.[-]", prev.kind, prev.family, esc(where)))
 		e.refreshStatusBar(rs.FetchedAt)
 		return
 	}
 	e.detail.SwitchToPage("info")
-	e.info.SetText("[gray]Reloaded. Select a chain, table, or set on the left.[-]")
+	e.info.SetText("[muted]Reloaded. Select a chain, table, or set on the left.[-]")
 	e.refreshStatusBar(rs.FetchedAt)
 }
 
 func (e *Explorer) refreshHeader() {
 	unsaved := ""
 	if e.unsaved {
-		unsaved = "   [yellow]differs from saved: W[-]"
+		unsaved = "   [warn]differs from saved: W[-]"
 	}
 	e.header.SetText(fmt.Sprintf(
 		"[::b]nft-tui[::-]  host: %s   ruleset @ %s%s",
@@ -580,7 +580,7 @@ func (e *Explorer) refreshStatusBar(fetched time.Time) {
 	}
 	drift := ""
 	if e.kernelDrift {
-		drift = "  [yellow]auto-rebuild failed — press R to retry[-]"
+		drift = "  [warn]auto-rebuild failed — press R to retry[-]"
 	}
 	mode := "RO"
 	if e.writeMode {
@@ -588,10 +588,10 @@ func (e *Explorer) refreshStatusBar(fetched time.Time) {
 	}
 	stagedHint := ""
 	if e.staged.Len() > 0 {
-		stagedHint = fmt.Sprintf("   [green]staged: %d[-]", e.staged.Len())
+		stagedHint = fmt.Sprintf("   [good]staged: %d[-]", e.staged.Len())
 	}
 	e.setStatus(fmt.Sprintf(
-		"MODE: %s   refreshed %s%s%s   [q] quit  [?] help  [Tab] switch pane",
+		"MODE: %s   refreshed %s%s%s   [accent]q[-] quit   [accent]?[-] help   [accent]Tab[-] switch pane",
 		mode, fetched.Format("15:04:05"), stagedHint, drift,
 	))
 }
@@ -650,7 +650,7 @@ func (e *Explorer) buildTree() {
 	e.tree = tview.NewTreeView().
 		SetTopLevel(0).
 		SetGraphics(true).
-		SetGraphicsColor(tcell.ColorDarkGray)
+		SetGraphicsColor(theme.Border)
 	e.tree.SetBorder(true).SetTitle(" Ruleset ").SetTitleAlign(tview.AlignLeft)
 	e.tree.SetChangedFunc(e.onTreeChange)
 	e.tree.SetSelectedFunc(func(n *tview.TreeNode) {
@@ -667,7 +667,7 @@ func (e *Explorer) refreshTree() {
 	e.nodeBySet = make(map[*model.Set]*tview.TreeNode)
 	e.nodeByTable = make(map[*model.Table]*tview.TreeNode)
 	rootNode := tview.NewTreeNode(fmt.Sprintf("Ruleset (%d tables)", len(e.rs.Tables))).
-		SetColor(tcell.ColorYellow).
+		SetColor(theme.Accent).
 		SetSelectable(false)
 	for _, t := range e.rs.Tables {
 		rootNode.AddChild(e.buildTableNode(t))
@@ -679,7 +679,7 @@ func (e *Explorer) buildTableNode(t *model.Table) *tview.TreeNode {
 	tnode := tview.NewTreeNode(esc(fmt.Sprintf("%s %s", t.Family, t.Name))).
 		SetReference(t).
 		SetSelectable(true).
-		SetColor(tcell.ColorAqua)
+		SetColor(theme.Header)
 	e.nodeByTable[t] = tnode
 	for _, c := range t.Chains {
 		label := c.Name
@@ -705,7 +705,7 @@ func (e *Explorer) buildTableNode(t *model.Table) *tview.TreeNode {
 	if len(plainSets) > 0 {
 		group := tview.NewTreeNode(fmt.Sprintf("sets (%d)", len(plainSets))).
 			SetSelectable(false).
-			SetColor(tcell.ColorGray)
+			SetColor(theme.Muted)
 		for _, s := range plainSets {
 			group.AddChild(e.buildSetNode(s, fmt.Sprintf("%s : %s", s.Name, s.KeyType)))
 		}
@@ -714,7 +714,7 @@ func (e *Explorer) buildTableNode(t *model.Table) *tview.TreeNode {
 	if len(maps) > 0 {
 		group := tview.NewTreeNode(fmt.Sprintf("maps (%d)", len(maps))).
 			SetSelectable(false).
-			SetColor(tcell.ColorGray)
+			SetColor(theme.Muted)
 		for _, s := range maps {
 			group.AddChild(e.buildSetNode(s, fmt.Sprintf("%s : %s → %s", s.Name, s.KeyType, s.DataType)))
 		}
@@ -755,7 +755,7 @@ func (e *Explorer) buildStatus() {
 	e.status = tview.NewTextView().
 		SetDynamicColors(true).
 		SetTextAlign(tview.AlignLeft)
-	e.setStatus("MODE: RO   staged: 0   [q] quit  [?] help  [Tab] switch pane")
+	e.refreshStatusBar(e.rs.FetchedAt)
 }
 
 func (e *Explorer) handleKey(ev *tcell.EventKey) *tcell.EventKey {
@@ -808,7 +808,7 @@ func (e *Explorer) handleKey(ev *tcell.EventKey) *tcell.EventKey {
 		if e.currentChain != nil {
 			e.openEditorAdd(e.currentChain)
 		} else {
-			e.setStatus("[yellow]select a chain or set to add to, or press n to create one[-]")
+			e.setStatus("[warn]select a chain or set to add to, or press n to create one[-]")
 		}
 		return nil
 	case 'e':
@@ -821,14 +821,14 @@ func (e *Explorer) handleKey(ev *tcell.EventKey) *tcell.EventKey {
 		if r := e.selectedRule(); r != nil {
 			e.openEditorInsert(r, true)
 		} else {
-			e.setStatus("[yellow]no rule selected — `o` inserts after the highlighted rule[-]")
+			e.setStatus("[warn]no rule selected — `o` inserts after the highlighted rule[-]")
 		}
 		return nil
 	case 'O':
 		if r := e.selectedRule(); r != nil {
 			e.openEditorInsert(r, false)
 		} else {
-			e.setStatus("[yellow]no rule selected — `O` inserts before the highlighted rule[-]")
+			e.setStatus("[warn]no rule selected — `O` inserts before the highlighted rule[-]")
 		}
 		return nil
 	case 'J':
@@ -925,12 +925,12 @@ func (e *Explorer) handleSetKey(r rune) bool {
 func (e *Explorer) yankSelectedRule() {
 	r := e.selectedRule()
 	if r == nil {
-		e.setStatus("[yellow]no rule selected to yank[-]")
+		e.setStatus("[warn]no rule selected to yank[-]")
 		return
 	}
 	e.copyRule(r)
 	if err := yankToTerminal(r.NFT); err != nil {
-		e.setStatus("[red]yank failed: " + esc(err.Error()) + "[-]")
+		e.setStatus("[bad]yank failed: " + esc(err.Error()) + "[-]")
 		return
 	}
 	e.setStatus(fmt.Sprintf(
@@ -978,16 +978,16 @@ func (e *Explorer) selectedRule() *model.Rule {
 // rule and updates the status bar.
 func (e *Explorer) stageDeleteSelected() {
 	if !e.writeMode {
-		e.setStatus("[yellow]read-only mode — start with --write to delete[-]")
+		e.setStatus("[warn]read-only mode — start with --write to delete[-]")
 		return
 	}
 	r := e.selectedRule()
 	if r == nil {
-		e.setStatus("[yellow]no rule selected to delete[-]")
+		e.setStatus("[warn]no rule selected to delete[-]")
 		return
 	}
 	if fate := e.fate(r); fate != "" {
-		e.notify(fmt.Sprintf("[yellow]rule #%d is %s already[-]", r.Handle, fate))
+		e.notify(fmt.Sprintf("[warn]rule #%d is %s already[-]", r.Handle, fate))
 		return
 	}
 	e.forgetChanges(r)
@@ -1017,7 +1017,7 @@ func (e *Explorer) stage(op staged.Op) {
 func (e *Explorer) editSelected() {
 	r := e.selectedRule()
 	if r == nil {
-		e.setStatus("[yellow]no rule selected to edit[-]")
+		e.setStatus("[warn]no rule selected to edit[-]")
 		return
 	}
 	e.openEditorReplace(r)
@@ -1039,7 +1039,7 @@ func (e *Explorer) onTreeChange(node *tview.TreeNode) {
 		e.showSet(ref)
 	default:
 		e.detail.SwitchToPage("info")
-		e.info.SetText("[gray]Select a chain, table, or set on the left.[-]")
+		e.info.SetText("[muted]Select a chain, table, or set on the left.[-]")
 	}
 }
 
@@ -1102,9 +1102,9 @@ func (e *Explorer) showChain(c *model.Chain) {
 
 	switch {
 	case len(c.Rules) == 0:
-		e.rules.SetCell(1, 0, dataCell("[gray]<empty>[-]"))
+		e.rules.SetCell(1, 0, dataCell("[muted]<empty>[-]"))
 	case len(e.displayedRules) == 0:
-		e.rules.SetCell(1, 0, dataCell("[gray]<no matches for filter>[-]"))
+		e.rules.SetCell(1, 0, dataCell("[muted]<no matches for filter>[-]"))
 	}
 }
 
@@ -1146,7 +1146,7 @@ func (e *Explorer) notify(s string) {
 
 func headerCell(s string) *tview.TableCell {
 	return tview.NewTableCell(s).
-		SetTextColor(tcell.ColorYellow).
+		SetTextColor(theme.Accent).
 		SetAttributes(tcell.AttrBold).
 		SetSelectable(false).
 		SetExpansion(1)

@@ -69,7 +69,7 @@ func pushSample(buf []float64, v float64, maxLen int) []float64 {
 // the bars. Falls back to an empty-state hint when buf is empty.
 func formatSparkline(buf []float64, unit string) string {
 	if len(buf) == 0 {
-		return "[gray](no samples yet — refresh a few times)[-]"
+		return "[muted](no samples yet — refresh a few times)[-]"
 	}
 	var maxv float64
 	for _, s := range buf {

@@ -49,17 +49,17 @@ func (e *Explorer) stageObject(op staged.Op) {
 	}
 	for _, name := range names {
 		if !model.ValidIdent(name) {
-			e.notify(fmt.Sprintf("[yellow]nft can't refer to something called %s[-]", esc(fmt.Sprintf("%q", name))))
+			e.notify(fmt.Sprintf("[warn]nft can't refer to something called %s[-]", esc(fmt.Sprintf("%q", name))))
 			return
 		}
 	}
 	for _, other := range e.staged.Ops() {
 		if other.NFT() == op.NFT() {
-			e.notify("[yellow]already staged — press D to review or unstage[-]")
+			e.notify("[warn]already staged — press D to review or unstage[-]")
 			return
 		}
 		if deletes(other, op) {
-			e.notify(fmt.Sprintf("[yellow]already staged for deletion (%s) — press D to review or unstage[-]", esc(other.Describe())))
+			e.notify(fmt.Sprintf("[warn]already staged for deletion (%s) — press D to review or unstage[-]", esc(other.Describe())))
 			return
 		}
 	}
@@ -84,7 +84,7 @@ func deletes(del, op staged.Op) bool {
 
 func (e *Explorer) canWrite() bool {
 	if !e.writeMode {
-		e.notify("[yellow]read-only mode — start with --write to edit[-]")
+		e.notify("[warn]read-only mode — start with --write to edit[-]")
 	}
 	return e.writeMode
 }
@@ -106,7 +106,7 @@ func (e *Explorer) deleteObject() {
 			return words[i] == c.Name && i > 0 && (words[i-1] == "jump" || words[i-1] == "goto")
 		})
 	case s != nil && s.Anonymous:
-		e.notify("[yellow]this set is part of a rule — edit the rule instead[-]")
+		e.notify("[warn]this set is part of a rule — edit the rule instead[-]")
 		return
 	case s != nil:
 		op, name = &staged.DeleteSet{SetRef: refTo(s), IsMap: s.IsMap}, s.Name
@@ -114,7 +114,7 @@ func (e *Explorer) deleteObject() {
 	case t != nil:
 		op = &staged.DeleteTable{TableRef: tableRef(t), Seen: t.Digest()}
 	default:
-		e.notify("[yellow]select a table, chain or set to delete[-]")
+		e.notify("[warn]select a table, chain or set to delete[-]")
 		return
 	}
 	// The kernel would only say "Device or resource busy".
@@ -123,7 +123,7 @@ func (e *Explorer) deleteObject() {
 		if len(users) > 3 {
 			users, more = users[:3], fmt.Sprintf(" and %d more", len(users)-3)
 		}
-		e.notify(fmt.Sprintf("[yellow]%s is used by %s%s — delete that first[-]",
+		e.notify(fmt.Sprintf("[warn]%s is used by %s%s — delete that first[-]",
 			esc(name), esc(strings.Join(users, ", ")), more))
 		return
 	}
@@ -140,13 +140,13 @@ func (e *Explorer) flushObject() {
 	case c != nil:
 		e.stageObject(&staged.FlushChain{ChainRef: chainRef(c), Seen: c.Digest()})
 	case s != nil && s.Anonymous:
-		e.notify("[yellow]this set is part of a rule — edit the rule instead[-]")
+		e.notify("[warn]this set is part of a rule — edit the rule instead[-]")
 	case s != nil:
 		e.stageObject(&staged.FlushSet{SetRef: refTo(s), IsMap: s.IsMap})
 	case t != nil:
 		e.stageObject(&staged.FlushTable{TableRef: tableRef(t), Seen: t.Digest()})
 	default:
-		e.notify("[yellow]select a table, chain or set to flush[-]")
+		e.notify("[warn]select a table, chain or set to flush[-]")
 	}
 }
 
@@ -158,7 +158,7 @@ func (e *Explorer) togglePolicy() {
 	}
 	c := e.currentChain
 	if c == nil || !c.IsBase {
-		e.notify("[yellow]only base chains have a policy — select one[-]")
+		e.notify("[warn]only base chains have a policy — select one[-]")
 		return
 	}
 	policy := "drop"
@@ -312,7 +312,7 @@ func (e *Explorer) buildObjectPages() (kinds, form tview.Primitive) {
 	e.objForm.SetBorder(true).SetTitleAlign(tview.AlignLeft)
 	e.objHint = tview.NewTextView().SetDynamicColors(true).SetWordWrap(true)
 	footer := tview.NewTextView().SetDynamicColors(true).
-		SetText("[yellow]Tab[-] next field   [yellow]F5[-] stage   [yellow]F6[-] stage+diff   [yellow]Esc[-] cancel")
+		SetText("[accent]Tab[-] next field   [accent]F5[-] stage   [accent]F6[-] stage+diff   [accent]Esc[-] cancel")
 	inner := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(e.objForm, 0, 1, true).
 		AddItem(e.objHint, 4, 0, false).
@@ -428,13 +428,13 @@ func (e *Explorer) refreshObjectHint() {
 	op, err := e.obj.op(e.rs)
 	switch {
 	case errors.Is(err, errNoName):
-		e.objHint.SetText("[gray]" + err.Error() + "[-]")
+		e.objHint.SetText("[muted]" + err.Error() + "[-]")
 	case err != nil:
-		e.objHint.SetText("[red]" + esc(err.Error()) + "[-]")
+		e.objHint.SetText("[bad]" + esc(err.Error()) + "[-]")
 	default:
-		text := "[green]" + esc(op.NFT()) + "[-]"
+		text := "[good]" + esc(op.NFT()) + "[-]"
 		if c, ok := op.(*staged.CreateChain); ok && c.Policy == "drop" {
-			text += "\n[yellow]Until it has rules, this chain drops everything.[-]"
+			text += "\n[warn]Until it has rules, this chain drops everything.[-]"
 		}
 		e.objHint.SetText(text)
 	}
@@ -443,7 +443,7 @@ func (e *Explorer) refreshObjectHint() {
 func (e *Explorer) stageNewObject() bool {
 	op, err := e.obj.op(e.rs)
 	if err != nil {
-		e.objHint.SetText("[red]" + esc(err.Error()) + "[-]")
+		e.objHint.SetText("[bad]" + esc(err.Error()) + "[-]")
 		return false
 	}
 	e.closeObjectForm()
