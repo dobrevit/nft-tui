@@ -1,8 +1,8 @@
 # Deferred work
 
-> All items below are resolved for the v1.0 ship — see the ✅ markers
-> against each. The page is kept as a record of design decisions and
-> as a place to track any new "we'll get to it later" items.
+> Everything marked ✅ is done; what is still open is marked ⚪. The page is
+> kept as a record of design decisions and as a place to track any new
+> "we'll get to it later" items.
 
 ## Phase 3 deferrals (closed)
 
@@ -14,12 +14,11 @@ Phase 3 raw-mode editor is augmented by a structured `tview.Form` in
 counter / log+prefix / verdict / comment) and live-updates the same
 TextArea the raw view edits — single source of truth for stage and
 preview. **F8** toggles between form and raw views; modeAdd /
-modeInsert default to form, modeEdit defaults to raw (no nft parser
-yet, so structured round-trip would be lossy).
+modeInsert default to form.
 
-Open follow-up: parsing existing rules into the form on modeEdit
-without losing unrecognised clauses. Would need a small nft parser
-or a "trailing-nft" passthrough field.
+modeEdit opens the form, filled in from the rule, if the form can say
+exactly what the rule says. Otherwise it opens the raw view, so no
+clause gets lost.
 
 ### Explicit confirmation modal before F2 commit — ✅ shipped
 
@@ -95,28 +94,23 @@ None affect correctness; the linter flags ≥16. The patterns are all
 sequential setup-then-dispatch — splitting buys readability and not
 much else. Tackle when a function actually becomes hard to read.
 
-## Open v1.1+ ideas
+## Ideas from v1.0 (closed)
 
-These aren't blockers for v1.0 — they're things that would be nice to
-add if we ever get user feedback asking for them.
+### nft text → form fields — ✅ shipped
 
-### nft text → form fields parser
+`formFieldsFromRule` in `internal/ui/editor_form.go`, see above.
 
-Lets modeEdit open the form prefilled from an existing rule.
-Trailing-nft passthrough field for unrecognised clauses.
+### Theme-driven colour tags — ✅ shipped
 
-### Theme-driven dynamic-colour tags
+Text names colours by what they mean: `[bad]`, `[good]`, `[warn]`,
+`[accent]`, `[muted]`. `Theme.Apply` tells tview which colours these are.
+Tests reject any other colour, and draw every page in every theme to
+check that all of it can be read.
 
-Phase 6.0's `Theme` struct exposes semantic colours (Accent / Good /
-Bad / Warning / Muted / Header) but the codebase still embeds raw
-`[green]`/`[yellow]`/`[red]` tags. Plumbing the semantic colours
-through a render helper would let high-contrast / mono themes actually
-remap accents instead of relying only on tview.Styles changes.
+### Config file — ✅ shipped
 
-### Per-host config file
-
-`~/.config/nft-tui/config.toml` for defaults: theme, columns,
-refresh interval, audit dir override. CLI flags still override.
+`~/.config/nft-tui/config.toml` holds defaults for the flags, see the
+man page.
 
 ## Not-on-roadmap (won't fix)
 

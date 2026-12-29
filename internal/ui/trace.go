@@ -23,7 +23,7 @@ const (
 	maxSteps     = 500                    // kept of each
 	traceBatch   = 200 * time.Millisecond // between updates of the screen
 	traceIDReuse = 5 * time.Second        // the same ID is another packet after this
-	traceHelp    = "[gray]Filter as in a rule: tcp dport 22, ip saddr 10.0.0.0/8, iifname \"eth0\", … Empty: any packets.[-]"
+	traceHelp    = "[muted]Filter as in a rule: tcp dport 22, ip saddr 10.0.0.0/8, iifname \"eth0\", … Empty: any packets.[-]"
 )
 
 // --- packets -----------------------------------------------------------------
@@ -184,7 +184,7 @@ func (e *Explorer) buildTracePage() tview.Primitive {
 	p.steps.SetSelectedFunc(func(row, _ int) { e.jumpToStep(row - 1) })
 	p.hint = tview.NewTextView().SetDynamicColors(true).SetWordWrap(true)
 	footer := tview.NewTextView().SetDynamicColors(true).
-		SetText("[yellow]Enter[-] start / go to the rule   [yellow]Space[-] pause   [yellow]Tab[-] pane   [yellow]Esc[-] stop and back")
+		SetText("[accent]Enter[-] start / go to the rule   [accent]Space[-] pause   [accent]Tab[-] pane   [accent]Esc[-] stop and back")
 
 	p.layout = tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(p.input, 1, 0, true).
@@ -227,7 +227,7 @@ func (e *Explorer) traceInputCapture(ev *tcell.EventKey) *tcell.EventKey {
 // openTrace shows the page, with what the last trace found.
 func (e *Explorer) openTrace() {
 	if e.committer == nil {
-		e.notify("[yellow]tracing isn't available[-]")
+		e.notify("[warn]tracing isn't available[-]")
 		return
 	}
 	e.refreshTrace()
@@ -282,7 +282,7 @@ func (e *Explorer) startTrace(filter string) {
 	}
 	p.paused = false
 	e.refreshTrace()
-	e.setTraceHint("[gray]starting…[-]")
+	e.setTraceHint("[muted]starting…[-]")
 	run := p.run
 	filter, listen := p.filter, !e.writeMode
 	go func() {
@@ -316,7 +316,7 @@ func (e *Explorer) showTrace(tr *nft.Trace, err error) {
 	p := &e.trace
 	if err != nil {
 		slog.Warn("trace failed", "err", err.Error())
-		e.setTraceHint("[red]" + escLines(err.Error()) + "[-]")
+		e.setTraceHint("[bad]" + escLines(err.Error()) + "[-]")
 		return
 	}
 	p.tr = tr
@@ -352,7 +352,7 @@ func (e *Explorer) followTrace(run int, tr *nft.Trace) {
 	e.app.QueueUpdateDraw(func() {
 		if run == e.trace.run { // it wasn't us who ended it
 			e.stopTrace()
-			e.setTraceHint("[red]The trace ended unexpectedly.[-]")
+			e.setTraceHint("[bad]The trace ended unexpectedly.[-]")
 		}
 	})
 }
@@ -407,7 +407,7 @@ func (e *Explorer) refreshTrace() {
 		}
 	}
 	if len(p.log.packets) == 0 {
-		p.packets.SetCell(1, 0, tview.NewTableCell("[gray]<none>[-]"))
+		p.packets.SetCell(1, 0, tview.NewTableCell("[muted]<none>[-]"))
 		selected = 1
 	}
 	p.packets.Select(selected, 0)
@@ -417,13 +417,13 @@ func (e *Explorer) refreshTrace() {
 func verdictColor(verdict string) tcell.Color {
 	switch verdict {
 	case "accept":
-		return tcell.ColorGreen
+		return theme.Good
 	case "drop", "reject":
-		return tcell.ColorRed
+		return theme.Bad
 	case "queue", "stolen":
-		return tcell.ColorYellow
+		return theme.Warning
 	}
-	return tcell.ColorWhite
+	return theme.Foreground
 }
 
 // showSteps shows the way of packet i.
@@ -469,7 +469,7 @@ func (e *Explorer) showSteps(i int) {
 		}
 	}
 	if len(tp.steps) == 0 {
-		p.steps.SetCell(1, 0, tview.NewTableCell("[gray]<no chain saw it>[-]"))
+		p.steps.SetCell(1, 0, tview.NewTableCell("[muted]<no chain saw it>[-]"))
 	}
 	if other {
 		p.steps.Select(1, 0).ScrollToBeginning()
@@ -491,7 +491,7 @@ func (e *Explorer) jumpToStep(i int) {
 		}
 	}
 	if chain == nil || (rule == nil && ev.Handle != 0) {
-		e.setTraceHint("[yellow]That isn't in the ruleset any more.[-]")
+		e.setTraceHint("[warn]That isn't in the ruleset any more.[-]")
 		return
 	}
 	e.closeTrace()
@@ -507,10 +507,10 @@ func (e *Explorer) refreshTraceHint() {
 		return
 	}
 	if p.paused {
-		e.setTraceHint("[yellow]Paused.[-] Space to go on.")
+		e.setTraceHint("[warn]Paused.[-] Space to go on.")
 		return
 	}
-	text := "[green]Tracing[-] "
+	text := "[good]Tracing[-] "
 	switch {
 	case !e.writeMode:
 		text += "packets that rules mark"
@@ -520,10 +520,10 @@ func (e *Explorer) refreshTraceHint() {
 		text += esc(p.filter)
 	}
 	if e.writeMode {
-		text += fmt.Sprintf("[gray], up to %d a second coming in and %d sent by this host[-]", nft.TraceRate, nft.TraceRate)
+		text += fmt.Sprintf("[muted], up to %d a second coming in and %d sent by this host[-]", nft.TraceRate, nft.TraceRate)
 	}
 	if p.tr.Lost() {
-		text += "\n[yellow]Too many: some are missing or incomplete.[-]"
+		text += "\n[warn]Too many: some are missing or incomplete.[-]"
 	}
 	e.setTraceHint(text)
 }

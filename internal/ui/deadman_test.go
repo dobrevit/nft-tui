@@ -11,7 +11,7 @@ import (
 func TestCountdownBar(t *testing.T) {
 	const total = 60 * time.Second
 	full := countdownBar(total, total)
-	if !strings.Contains(full, "[green]") {
+	if !strings.Contains(full, "[good]") {
 		t.Errorf("full bar should be green, got %q", full)
 	}
 	if strings.Count(full, "█") != 40 {
@@ -29,12 +29,12 @@ func TestCountdownBar(t *testing.T) {
 	}
 
 	low := countdownBar(10*time.Second, total)
-	if !strings.Contains(low, "[yellow]") {
+	if !strings.Contains(low, "[warn]") {
 		t.Errorf("10s remaining should be yellow, got %q", low)
 	}
 
 	critical := countdownBar(3*time.Second, total)
-	if !strings.Contains(critical, "[red]") {
+	if !strings.Contains(critical, "[bad]") {
 		t.Errorf("3s remaining should be red, got %q", critical)
 	}
 

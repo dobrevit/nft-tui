@@ -59,7 +59,7 @@ func (e *Explorer) buildMonitorPage() tview.Primitive {
 	footer := tview.NewTextView().
 		SetDynamicColors(true).
 		SetTextAlign(tview.AlignLeft).
-		SetText("[yellow]s[-] cycle sort   [yellow]p[-] pause/resume   [yellow]j/k[-] move   [yellow]Esc[-] back")
+		SetText("[accent]s[-] cycle sort   [accent]p[-] pause/resume   [accent]j/k[-] move   [accent]Esc[-] back")
 
 	// Update the sparkline when the user moves the selection.
 	e.monitorTable.SetSelectionChangedFunc(func(_, _ int) {
@@ -122,7 +122,7 @@ func (e *Explorer) selectedMonitorRule() *model.Rule {
 func (e *Explorer) refreshMonitorSpark() {
 	r := e.selectedMonitorRule()
 	if r == nil {
-		e.monitorSpark.SetText("[gray](select a row to see its pps history)[-]")
+		e.monitorSpark.SetText("[muted](select a row to see its pps history)[-]")
 		return
 	}
 	buf := e.sparkBuffers[ruleKey(r)]
@@ -225,7 +225,7 @@ func (e *Explorer) populateMonitorTable(rows []monitorRow) {
 	}
 	if len(rows) == 0 {
 		e.monitorTable.SetCell(1, 0,
-			dataCell("[gray]<no counter-bearing rules — add `counter` to a rule to see traffic here>[-]"))
+			dataCell("[muted]<no counter-bearing rules — add `counter` to a rule to see traffic here>[-]"))
 		return
 	}
 	elapsed := e.refreshDelta
@@ -247,7 +247,7 @@ func (e *Explorer) monitorTitle(paused bool) string {
 	t := fmt.Sprintf(" Live monitor — sort: %s   refresh: %s ",
 		e.monitorSort, formatInterval(e.refreshDelta))
 	if paused {
-		t = " Live monitor — [yellow]PAUSED[-]   sort: " + e.monitorSort.String() + " "
+		t = " Live monitor — [warn]PAUSED[-]   sort: " + e.monitorSort.String() + " "
 	}
 	return t
 }

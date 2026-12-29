@@ -35,7 +35,7 @@ func (e *Explorer) buildHistoryPage() tview.Primitive {
 	attachTextViewScrollHints(e.historyScript)
 	e.historyHint = tview.NewTextView().SetDynamicColors(true).SetWordWrap(true)
 	footer := tview.NewTextView().SetDynamicColors(true).
-		SetText("[yellow]Enter[-] undo the selected one   [yellow]Tab[-] list/script   [yellow]Esc[-] back")
+		SetText("[accent]Enter[-] undo the selected one   [accent]Tab[-] list/script   [accent]Esc[-] back")
 
 	page := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(e.historyTable, 0, 3, true).
@@ -68,12 +68,12 @@ func (e *Explorer) buildHistoryPage() tview.Primitive {
 // loadHistory reads the audit log into e.history.
 func (e *Explorer) loadHistory() bool {
 	if e.committer == nil || e.committer.AuditDir == "" {
-		e.notify("[yellow]no history: there is no audit directory[-]")
+		e.notify("[warn]no history: there is no audit directory[-]")
 		return false
 	}
 	entries, err := e.committer.History()
 	if err != nil {
-		e.notify("[red]can't read the history: " + esc(err.Error()) + "[-]")
+		e.notify("[bad]can't read the history: " + esc(err.Error()) + "[-]")
 		return false
 	}
 	e.history = entries
@@ -104,19 +104,19 @@ func (e *Explorer) openHistory(i int) {
 		case h.Undoes != "":
 			what = "undo of the commit " + e.commitTime(h.Undoes)
 		}
-		color := tcell.ColorWhite
+		color := theme.Foreground
 		switch {
 		case h.RolledBack:
-			state, color = "rolled back", tcell.ColorGray
+			state, color = "rolled back", theme.Muted
 		case h.Undone:
-			state, color = "undone", tcell.ColorGray
+			state, color = "undone", theme.Muted
 		}
 		for col, text := range []string{h.At.Local().Format("2006-01-02 15:04:05"), who, what, state} {
 			e.historyTable.SetCell(i+1, col, dataCell(esc(text)).SetTextColor(color))
 		}
 	}
 	if len(e.history) == 0 {
-		e.historyTable.SetCell(1, 0, dataCell("[gray]<nothing committed yet>[-]"))
+		e.historyTable.SetCell(1, 0, dataCell("[muted]<nothing committed yet>[-]"))
 	}
 	e.historyTable.Select(i+1, 0)
 	e.showHistoryEntry(i)
@@ -170,7 +170,7 @@ func (e *Explorer) showHistoryEntry(i int) {
 	if h.Action == "save" {
 		return
 	}
-	e.historyHint.SetText("[gray]" + esc("file: "+filepath.Join(e.committer.AuditDir, filepath.Base(h.File))) + "[-]")
+	e.historyHint.SetText("[muted]" + esc("file: "+filepath.Join(e.committer.AuditDir, filepath.Base(h.File))) + "[-]")
 }
 
 // undoLast undoes the latest commit that isn't undone and isn't an undo.
@@ -182,7 +182,7 @@ func (e *Explorer) undoLast() {
 		return !h.RolledBack && !h.Undone && h.Undoes == "" && h.Action != "save"
 	})
 	if i < 0 {
-		e.notify("[yellow]nothing to undo[-]")
+		e.notify("[warn]nothing to undo[-]")
 		return
 	}
 	e.undo(i)
@@ -194,7 +194,7 @@ func (e *Explorer) undo(i int) {
 	h := &e.history[i]
 	refuse := func(why string) {
 		e.openHistory(i)
-		e.historyHint.SetText("[yellow]" + esc(why) + "[-]")
+		e.historyHint.SetText("[warn]" + esc(why) + "[-]")
 	}
 	switch {
 	case !e.canWrite():

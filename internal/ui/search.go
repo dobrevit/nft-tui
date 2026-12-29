@@ -137,7 +137,7 @@ func (e *Explorer) buildSearchPage() tview.Primitive {
 		if parseCommand(text).kind != cmdSearch {
 			e.searchResults.Clear()
 			e.searchResults.AddItem(
-				"[gray]press Enter to run command — Esc to cancel[-]", "", 0, nil)
+				"press Enter to run command — Esc to cancel", "", 0, nil)
 			return
 		}
 		e.refreshSearchResults(text)

@@ -78,7 +78,7 @@ func (e *Explorer) buildEditorPage() tview.Primitive {
 	footer := tview.NewTextView().
 		SetDynamicColors(true).
 		SetTextAlign(tview.AlignLeft).
-		SetText("[yellow]F5[-] stage   [yellow]F6[-] stage+diff   [yellow]F8[-] form/raw   [yellow]Esc[-] cancel")
+		SetText("[accent]F5[-] stage   [accent]F6[-] stage+diff   [accent]F8[-] form/raw   [accent]Esc[-] cancel")
 
 	// editorViews holds form and raw side-by-side at the same depth;
 	// only one is visible at a time. Initial state: form on, raw off.
@@ -191,7 +191,7 @@ func (e *Explorer) cycleFromComment(ev *tcell.EventKey) {
 // faster than typing nft by hand.
 func (e *Explorer) openEditorAdd(c *model.Chain) {
 	if !e.writeMode {
-		e.setStatus("[yellow]read-only mode — start with --write to edit[-]")
+		e.setStatus("[warn]read-only mode — start with --write to edit[-]")
 		return
 	}
 	e.editorMode = modeAdd
@@ -222,7 +222,7 @@ func (e *Explorer) openEditorReplace(r *model.Rule) {
 		return
 	}
 	if fate := e.fate(r); fate != "" {
-		e.notify(fmt.Sprintf("[yellow]rule #%d is %s — press D to review or unstage[-]", r.Handle, fate))
+		e.notify(fmt.Sprintf("[warn]rule #%d is %s — press D to review or unstage[-]", r.Handle, fate))
 		return
 	}
 	c := r.Chain
@@ -265,7 +265,7 @@ func (e *Explorer) loadEditor(r *model.Rule, body, comment string) {
 	// Last, because building the form writes its own text to the body.
 	e.editorBody.SetText(body, true)
 	if r.HasUnknownExpr {
-		e.setStatus("[yellow]this rule has clauses nft-tui can't decode, shown as " + esc("<…>") +
+		e.setStatus("[warn]this rule has clauses nft-tui can't decode, shown as " + esc("<…>") +
 			" — replace them by hand; nft rejects them as they are[-]")
 	}
 
@@ -289,7 +289,7 @@ func (e *Explorer) closeEditor() {
 func (e *Explorer) refreshEditorPreview() {
 	op := e.currentEditorOp()
 	if op == nil {
-		e.editorPreview.SetText("[gray](empty — type a rule body to preview)[-]")
+		e.editorPreview.SetText("[muted](empty — type a rule body to preview)[-]")
 		return
 	}
 	e.editorPreview.SetText(escLines(op.NFT()))
@@ -348,7 +348,7 @@ func (e *Explorer) openEditorInsert(r *model.Rule, after bool) bool {
 	}
 	if _, moved, ok := e.stagedOrder(r.Chain); !ok || moved[r] {
 		// It would end up where r used to be.
-		e.notify(fmt.Sprintf("[yellow]rule #%d is staged to move — commit that first, or pick a rule that stays[-]", r.Handle))
+		e.notify(fmt.Sprintf("[warn]rule #%d is staged to move — commit that first, or pick a rule that stays[-]", r.Handle))
 		return false
 	}
 	c := r.Chain
@@ -399,7 +399,7 @@ func (e *Explorer) showRawView() {
 func (e *Explorer) stageFromEditor(_ bool) {
 	op := e.currentEditorOp()
 	if op == nil {
-		e.setStatus("[yellow]editor: rule body is empty — nothing to stage[-]")
+		e.setStatus("[warn]editor: rule body is empty — nothing to stage[-]")
 		return
 	}
 	if r, ok := op.(*staged.ReplaceRule); ok {

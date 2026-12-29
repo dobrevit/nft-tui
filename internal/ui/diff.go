@@ -57,7 +57,7 @@ func (e *Explorer) buildDiffPage() tview.Primitive {
 	footer := tview.NewTextView().
 		SetDynamicColors(true).
 		SetTextAlign(tview.AlignLeft).
-		SetText("[yellow]F2[-] commit (after F3 passes)   [yellow]F3[-] dry-run   [yellow]u[-] unstage last   [yellow]U[-] unstage all   [yellow]Esc[-] back")
+		SetText("[accent]F2[-] commit (after F3 passes)   [accent]F3[-] dry-run   [accent]u[-] unstage last   [accent]U[-] unstage all   [accent]Esc[-] back")
 
 	inner := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(e.diffSummary, 0, 2, true).
@@ -148,14 +148,14 @@ func (e *Explorer) refreshDryRunStatus() {
 	switch e.dryRun {
 	case dryRunNotRun:
 		if e.staged.Len() == 0 {
-			e.diffStatus.SetText("[gray]nothing staged[-]")
+			e.diffStatus.SetText("[muted]nothing staged[-]")
 		} else {
-			e.diffStatus.SetText("[gray]dry-run: not yet run — press F3 to validate[-]")
+			e.diffStatus.SetText("[muted]dry-run: not yet run — press F3 to validate[-]")
 		}
 	case dryRunPass:
-		e.diffStatus.SetText("[green]dry-run: ✓ OK — safe to commit[-]")
+		e.diffStatus.SetText("[good]dry-run: ✓ OK — safe to commit[-]")
 	case dryRunFail:
-		e.diffStatus.SetText("[red]dry-run: ✗ FAILED[-]\n" + escLines(e.dryRunErr))
+		e.diffStatus.SetText("[bad]dry-run: ✗ FAILED[-]\n" + escLines(e.dryRunErr))
 	}
 }
 
@@ -164,14 +164,14 @@ func (e *Explorer) refreshDryRunStatus() {
 // the explorer's ruleIdx (captured at the most recent read).
 func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 	if len(ops) == 0 {
-		return "[gray](no staged changes — open the editor with `a` to add a rule)[-]"
+		return "[muted](no staged changes — open the editor with `a` to add a rule)[-]"
 	}
 	var b strings.Builder
 	for i, op := range ops {
 		fmt.Fprintf(&b, "[::b][%d][::-] ", i+1)
 		switch v := op.(type) {
 		case *staged.AddRule:
-			fmt.Fprintf(&b, "[green]+ add[-]   %s %s %s\n      %s",
+			fmt.Fprintf(&b, "[good]+ add[-]   %s %s %s\n      %s",
 				v.Family, esc(v.Table), esc(v.Chain), escLines(v.Body))
 			if v.Comment != "" {
 				fmt.Fprintf(&b, ` comment "%s"`, esc(v.Comment))
@@ -179,7 +179,7 @@ func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 			b.WriteByte('\n')
 
 		case *staged.InsertRule:
-			fmt.Fprintf(&b, "[green]+ insert[-] %s %s %s @position %d\n      %s",
+			fmt.Fprintf(&b, "[good]+ insert[-] %s %s %s @position %d\n      %s",
 				v.Family, esc(v.Table), esc(v.Chain), v.Position, escLines(v.Body))
 			if e.isStale(v) {
 				b.WriteString(staleMark)
@@ -187,23 +187,23 @@ func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 			b.WriteByte('\n')
 
 		case *staged.DeleteRule:
-			fmt.Fprintf(&b, "[red]- delete[-]  %s %s %s handle %d",
+			fmt.Fprintf(&b, "[bad]- delete[-]  %s %s %s handle %d",
 				v.Family, esc(v.Table), esc(v.Chain), v.Handle)
 			if old, ok := e.pickedRule(v, v.Rules()[0]); ok {
-				fmt.Fprintf(&b, "\n      [red]was:[-] %s", esc(old))
+				fmt.Fprintf(&b, "\n      [bad]was:[-] %s", esc(old))
 			} else {
 				b.WriteString(staleMark)
 			}
 			b.WriteByte('\n')
 
 		case *staged.ReplaceRule:
-			fmt.Fprintf(&b, "[yellow]~ replace[-] %s %s %s handle %d\n",
+			fmt.Fprintf(&b, "[warn]~ replace[-] %s %s %s handle %d\n",
 				v.Family, esc(v.Table), esc(v.Chain), v.Handle)
 			old, ok := e.pickedRule(v, v.Rules()[0])
 			if ok {
-				fmt.Fprintf(&b, "      [red]- %s[-]\n", esc(old))
+				fmt.Fprintf(&b, "      [bad]- %s[-]\n", esc(old))
 			}
-			fmt.Fprintf(&b, "      [green]+ %s[-]", escLines(v.Body))
+			fmt.Fprintf(&b, "      [good]+ %s[-]", escLines(v.Body))
 			if v.Comment != "" {
 				fmt.Fprintf(&b, ` comment "%s"`, esc(v.Comment))
 			}
@@ -213,7 +213,7 @@ func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 			b.WriteByte('\n')
 
 		case *staged.MoveRules:
-			fmt.Fprintf(&b, "[yellow]↕ move[-]    %s", esc(v.String()))
+			fmt.Fprintf(&b, "[warn]↕ move[-]    %s", esc(v.String()))
 			for i := range v.Moves {
 				m := &v.Moves[i]
 				side := "before"
@@ -227,7 +227,7 @@ func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 				old, ok := e.pickedRule(v, m.Rule)
 				body, comment := splitCommentFromNFT(old)
 				if ok && (normaliseBody(body) != normaliseBody(m.Body) || comment != m.Comment) {
-					fmt.Fprintf(&b, "\n      [red]- %s[-]\n      [green]+ %s[-]", esc(old), escLines(m.Body))
+					fmt.Fprintf(&b, "\n      [bad]- %s[-]\n      [good]+ %s[-]", esc(old), escLines(m.Body))
 					if m.Comment != "" {
 						fmt.Fprintf(&b, ` comment "%s"`, esc(m.Comment))
 					}
@@ -242,9 +242,9 @@ func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 
 		case staged.ContentsOp:
 			_, what, ok := e.contentsOf(v)
-			fmt.Fprintf(&b, "[red]%s[-]", esc(op.Describe()))
+			fmt.Fprintf(&b, "[bad]%s[-]", esc(op.Describe()))
 			if ok {
-				fmt.Fprintf(&b, "\n      [red]removes:[-] %s", what)
+				fmt.Fprintf(&b, "\n      [bad]removes:[-] %s", what)
 			}
 			if e.isStale(op) {
 				b.WriteString(staleContentsMark)
@@ -252,28 +252,28 @@ func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 			b.WriteByte('\n')
 
 		case *staged.DeleteSet, *staged.FlushSet:
-			fmt.Fprintf(&b, "[red]%s[-]\n", esc(op.Describe()))
+			fmt.Fprintf(&b, "[bad]%s[-]\n", esc(op.Describe()))
 
 		case *staged.CreateTable, *staged.CreateChain, *staged.CreateSet:
-			fmt.Fprintf(&b, "[green]%s[-]\n", esc(op.Describe()))
+			fmt.Fprintf(&b, "[good]%s[-]\n", esc(op.Describe()))
 			if _, body, ok := strings.Cut(op.NFT(), "{ "); ok {
 				fmt.Fprintf(&b, "      %s\n", esc(strings.TrimSuffix(body, " }")))
 			}
 
 		case *staged.Recreate:
-			fmt.Fprintf(&b, "[green]%s[-]\n", esc(op.Describe()))
+			fmt.Fprintf(&b, "[good]%s[-]\n", esc(op.Describe()))
 
 		case *staged.SetPolicy:
-			fmt.Fprintf(&b, "[yellow]%s[-]\n", esc(op.Describe()))
+			fmt.Fprintf(&b, "[warn]%s[-]\n", esc(op.Describe()))
 
 		case *staged.AddElements:
-			fmt.Fprintf(&b, "[green]+ add[-]   %s   %d element(s)", esc(v.String()), len(v.Elements))
+			fmt.Fprintf(&b, "[good]+ add[-]   %s   %d element(s)", esc(v.String()), len(v.Elements))
 			for i, el := range v.Elements {
 				if i == maxShownElements {
 					fmt.Fprintf(&b, "\n      … and %d more", len(v.Elements)-i)
 					break
 				}
-				fmt.Fprintf(&b, "\n      [green]+ %s[-]", esc(el))
+				fmt.Fprintf(&b, "\n      [good]+ %s[-]", esc(el))
 			}
 			b.WriteByte('\n')
 
@@ -284,11 +284,11 @@ func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 				key += " : " + value
 			}
 			if r, ok := op.(*staged.ReplaceElement); ok {
-				fmt.Fprintf(&b, "[yellow]~ replace[-] %s\n      [red]- %s[-]\n      [green]+ %s[-]",
+				fmt.Fprintf(&b, "[warn]~ replace[-] %s\n      [bad]- %s[-]\n      [good]+ %s[-]",
 					esc(r.String()), esc(key), esc(r.New))
 			} else {
 				family, table, _ := op.Target()
-				fmt.Fprintf(&b, "[red]- delete[-]  %s %s %s\n      [red]- %s[-]",
+				fmt.Fprintf(&b, "[bad]- delete[-]  %s %s %s\n      [bad]- %s[-]",
 					family, esc(table), esc(ref.SetName()), esc(key))
 			}
 			if e.isStale(op) {
@@ -305,11 +305,11 @@ func (e *Explorer) renderDiffSummary(ops []staged.Op) string {
 }
 
 // staleMark flags an op that Committer will refuse to apply.
-const staleMark = "\n      [red]✗ rule changed since you picked it — unstage and redo[-]"
+const staleMark = "\n      [bad]✗ rule changed since you picked it — unstage and redo[-]"
 
-const staleContentsMark = "\n      [red]✗ rules there changed since you staged this — unstage and redo[-]"
+const staleContentsMark = "\n      [bad]✗ rules there changed since you staged this — unstage and redo[-]"
 
-const staleElementMark = "\n      [red]✗ changed or gone since you picked it — unstage and redo[-]"
+const staleElementMark = "\n      [bad]✗ changed or gone since you picked it — unstage and redo[-]"
 
 // maxShownElements limits how much of a long list the summary shows. The
 // script below it has them all.
@@ -388,7 +388,7 @@ func (e *Explorer) runDryRun() {
 		return
 	}
 
-	e.diffStatus.SetText("[gray]dry-run: running…[-]")
+	e.diffStatus.SetText("[muted]dry-run: running…[-]")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -413,14 +413,14 @@ func (e *Explorer) runDryRun() {
 func (e *Explorer) commitStaged() {
 	switch {
 	case !e.writeMode || e.committer == nil:
-		e.diffStatus.SetText("[red]read-only mode — start with --write to commit[-]")
+		e.diffStatus.SetText("[bad]read-only mode — start with --write to commit[-]")
 		return
 	case e.staged.Len() == 0:
-		e.diffStatus.SetText("[gray]nothing staged to commit[-]")
+		e.diffStatus.SetText("[muted]nothing staged to commit[-]")
 		return
 	case e.dryRun != dryRunPass:
 		e.diffStatus.SetText(
-			"[yellow]press F3 first — commit requires a passing dry-run[-]")
+			"[warn]press F3 first — commit requires a passing dry-run[-]")
 		return
 	}
 	e.askCommit(fmt.Sprintf(
@@ -487,7 +487,7 @@ func (e *Explorer) finishCommit(r nft.GuardResult) {
 		audit = "  audit: " + esc(r.AuditPath)
 	}
 	if r.AuditErr != nil {
-		audit += "  [red]" + esc(r.AuditErr.Error()) + "[-]"
+		audit += "  [bad]" + esc(r.AuditErr.Error()) + "[-]"
 	}
 
 	msg := ""
@@ -497,18 +497,18 @@ func (e *Explorer) finishCommit(r nft.GuardResult) {
 		if r.NoUndo == nil {
 			audit = "  Z undoes this" + audit
 		} else {
-			audit += "  [yellow]" + esc(r.NoUndo.Error()) + "[-]"
+			audit += "  [warn]" + esc(r.NoUndo.Error()) + "[-]"
 		}
-		msg = fmt.Sprintf("[green]committed %d change(s)[-]", n) + audit
+		msg = fmt.Sprintf("[good]committed %d change(s)[-]", n) + audit
 	case nft.GuardCancelled:
-		msg = fmt.Sprintf("[yellow]rolled back %d change(s)[-]", n) + audit
+		msg = fmt.Sprintf("[warn]rolled back %d change(s)[-]", n) + audit
 	case nft.GuardExpired:
-		msg = fmt.Sprintf("[yellow]not confirmed in time — rolled back %d change(s)[-]", n) + audit
+		msg = fmt.Sprintf("[warn]not confirmed in time — rolled back %d change(s)[-]", n) + audit
 	case nft.GuardRollbackFailed:
 	default:
 		slog.Error("commit failed", "ops", n, "err", r.Err.Error())
 		if r.RolledBack {
-			msg = "[red]commit failed and was rolled back: " + esc(r.Err.Error()) + "[-]"
+			msg = "[bad]commit failed and was rolled back: " + esc(r.Err.Error()) + "[-]"
 			break
 		}
 		// Nothing happened: leave the changes staged for another try.

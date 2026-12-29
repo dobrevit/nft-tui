@@ -303,7 +303,7 @@ func drawBoxScrollHints(screen tcell.Screen, x, y, width, height int, above, bel
 		return
 	}
 	col := x + width - 3
-	style := tcell.StyleDefault.Foreground(tcell.ColorYellow)
+	style := tcell.StyleDefault.Foreground(theme.Accent).Background(theme.Background)
 	if above {
 		screen.SetContent(col, y, '▲', nil, style)
 	}
@@ -382,7 +382,7 @@ func (e *Explorer) toggleEditorView() {
 		// switch to it while the text says something the form doesn't.
 		body := normaliseBody(e.editorBody.GetText())
 		if body != "" && body != normaliseBody(e.formFields.regenerateBody()) {
-			e.setStatus("[yellow]the form can't represent this rule text — clear it first to use the form[-]")
+			e.setStatus("[warn]the form can't represent this rule text — clear it first to use the form[-]")
 			return
 		}
 		e.editorView = viewForm

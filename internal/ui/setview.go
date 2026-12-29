@@ -45,7 +45,7 @@ func (t *elementTable) GetCell(row, col int) *tview.TableCell {
 	}
 	if len(t.elements) == 0 {
 		if row == 1 && col == 0 {
-			return dataCell("[gray]" + t.empty + "[-]")
+			return dataCell("[muted]" + t.empty + "[-]")
 		}
 		return nil
 	}
@@ -55,9 +55,9 @@ func (t *elementTable) GetCell(row, col int) *tview.TableCell {
 	el := t.elements[row-1]
 	text := esc(t.columns[col].value(el))
 	if op, ok := t.marks[el.Key]; ok {
-		mark, color := "- ", "red"
+		mark, color := "- ", "bad"
 		if _, ok := op.(*staged.ReplaceElement); ok {
-			mark, color = "~ ", "yellow"
+			mark, color = "~ ", "warn"
 		}
 		if col > 0 {
 			mark = ""
@@ -147,7 +147,7 @@ func (e *Explorer) showSet(s *model.Set) {
 	if s.Comment != "" {
 		second = append(second, "# "+s.Comment)
 	}
-	e.setInfo.SetText(" " + esc(info) + "\n [gray]" + esc(strings.Join(second, "   ")) + "[-]")
+	e.setInfo.SetText(" " + esc(info) + "\n [muted]" + esc(strings.Join(second, "   ")) + "[-]")
 
 	c := &elementTable{columns: elementColumns(s), empty: "<empty>", marks: map[string]staged.ElementOp{}}
 	for _, op := range e.staged.Ops() {
@@ -221,9 +221,9 @@ func (e *Explorer) highlightedElement() *model.SetElement {
 func (e *Explorer) editableSet() *model.Set {
 	switch s := e.currentSet; {
 	case !e.writeMode:
-		e.setStatus("[yellow]read-only mode — start with --write to edit[-]")
+		e.setStatus("[warn]read-only mode — start with --write to edit[-]")
 	case s.Anonymous:
-		e.setStatus("[yellow]this set is part of a rule — edit the rule instead[-]")
+		e.setStatus("[warn]this set is part of a rule — edit the rule instead[-]")
 	default:
 		return s
 	}
@@ -239,11 +239,11 @@ func (e *Explorer) pickElement() (*model.Set, *model.SetElement) {
 	el := e.selectedElement()
 	switch {
 	case el == nil:
-		e.setStatus("[yellow]no element selected[-]")
+		e.setStatus("[warn]no element selected[-]")
 	case nft.HasPlaceholder(el.Key + " " + el.Value):
-		e.setStatus("[yellow]nft-tui can't spell this element, so it can't edit it[-]")
+		e.setStatus("[warn]nft-tui can't spell this element, so it can't edit it[-]")
 	case e.elements.marks[el.Key] != nil:
-		e.setStatus("[yellow]already staged — press D to review or unstage[-]")
+		e.setStatus("[warn]already staged — press D to review or unstage[-]")
 	default:
 		return s, el
 	}
@@ -270,11 +270,11 @@ func (e *Explorer) stageDeleteElement() {
 func (e *Explorer) yankElement() {
 	el := e.selectedElement()
 	if el == nil {
-		e.setStatus("[yellow]no element selected to yank[-]")
+		e.setStatus("[warn]no element selected to yank[-]")
 		return
 	}
 	if err := yankToTerminal(el.NFT()); err != nil {
-		e.setStatus("[red]yank failed: " + esc(err.Error()) + "[-]")
+		e.setStatus("[bad]yank failed: " + esc(err.Error()) + "[-]")
 		return
 	}
 	e.setStatus("yanked element " + esc(el.Key))
@@ -293,7 +293,7 @@ func (e *Explorer) buildElementPage() tview.Primitive {
 	e.elemHint = tview.NewTextView().SetDynamicColors(true).SetWordWrap(true)
 	e.elemInput.SetChangedFunc(e.refreshElementHint)
 	footer := tview.NewTextView().SetDynamicColors(true).
-		SetText("[yellow]F5[-] stage   [yellow]F6[-] stage+diff   [yellow]Esc[-] cancel")
+		SetText("[accent]F5[-] stage   [accent]F6[-] stage+diff   [accent]Esc[-] cancel")
 
 	inner := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(e.elemTitle, 1, 0, false).
@@ -414,9 +414,9 @@ func (e *Explorer) refreshElementHint() {
 	op, skipped, err := e.elementOp()
 	switch {
 	case err == errNoElements, err == errUnchanged:
-		e.elemHint.SetText("[gray]" + esc(elementSyntax(e.elemSet)) + "[-]")
+		e.elemHint.SetText("[muted]" + esc(elementSyntax(e.elemSet)) + "[-]")
 	case err != nil:
-		e.elemHint.SetText("[red]" + esc(err.Error()) + "[-]")
+		e.elemHint.SetText("[bad]" + esc(err.Error()) + "[-]")
 	default:
 		text := op.NFT()
 		if len(text) > 200 {
@@ -428,14 +428,14 @@ func (e *Explorer) refreshElementHint() {
 		if skipped > 0 {
 			text = fmt.Sprintf("%d there already, skipped. %s", skipped, text)
 		}
-		e.elemHint.SetText("[green]" + escLines(text) + "[-]")
+		e.elemHint.SetText("[good]" + escLines(text) + "[-]")
 	}
 }
 
 func (e *Explorer) stageElements() bool {
 	op, _, err := e.elementOp()
 	if err != nil {
-		e.elemHint.SetText("[red]" + esc(err.Error()) + "[-]")
+		e.elemHint.SetText("[bad]" + esc(err.Error()) + "[-]")
 		return false
 	}
 	e.stage(op)

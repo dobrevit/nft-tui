@@ -2,19 +2,16 @@ package ui
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
 
-// Theme is a named set of colours applied to tview.Styles plus the
-// dynamic-colour tags we sprinkle through our textual output.
-//
-// We bind the dynamic tags ([green]/[yellow]/[red]/[gray]/[aqua]/
-// [yellow]) to tcell colour names at startup so a theme can remap them
-// without touching every call site. This isn't a built-in tview feature
-// — we substitute the tag set via a small registry.
+// Theme is a named set of colours. All text on the screen uses them, by what
+// it means: in Go code as theme.Bad, and in text for tview as [bad]. See
+// tags for the names.
 type Theme struct {
 	Name string
 
@@ -22,14 +19,27 @@ type Theme struct {
 	Foreground tcell.Color
 	Border     tcell.Color
 	Title      tcell.Color
+	Panel      tcell.Color // background of dialogs, buttons and input fields
+	Menu       tcell.Color // background of drop-down lists, with text in Background
 
-	// Semantic colours; mapped to the dynamic-colour tag set below.
-	Accent  tcell.Color // "yellow" — keybinding callouts
-	Good    tcell.Color // "green"  — success
-	Bad     tcell.Color // "red"    — error / danger
-	Warning tcell.Color // (yellow / orange) — kernel drift, etc.
-	Muted   tcell.Color // "gray"   — placeholders, secondary info
-	Header  tcell.Color // "aqua"   — table family names, headers
+	Accent  tcell.Color // keys to press, headings
+	Good    tcell.Color // success, what is added or accepted
+	Bad     tcell.Color // errors, danger, what is deleted or dropped
+	Warning tcell.Color // what needs attention, or is changed
+	Muted   tcell.Color // placeholders, secondary information
+	Header  tcell.Color // tables in the tree
+}
+
+// theme is the one in use. Read it only when building or filling a widget.
+var theme *Theme
+
+func init() { themeDefault().Apply() }
+
+// tags returns the names of colours to use in text, such as [bad]…[-].
+func (t *Theme) tags() map[string]tcell.Color {
+	return map[string]tcell.Color{
+		"accent": t.Accent, "good": t.Good, "bad": t.Bad, "warn": t.Warning, "muted": t.Muted,
+	}
 }
 
 // AvailableThemes returns every theme by name. The first entry is the
@@ -50,15 +60,17 @@ func LookupTheme(name string) (*Theme, bool) {
 	return AvailableThemes()[0], name == ""
 }
 
-// Apply installs the theme into tview.Styles. Call once at startup
-// before any widget is constructed (Styles is global state read
-// during widget construction). Returns a render helper that themes
-// strings containing [yellow]/[green]/… tags.
+// Apply makes t the theme in use. Call it before building any widget, as they
+// copy the colours, and before drawing starts.
 func (t *Theme) Apply() {
+	theme = t
+	// tview looks up the names in tags here. The names are ours only, so
+	// this changes no colour that anything else uses.
+	maps.Copy(tcell.ColorNames, t.tags())
 	tview.Styles = tview.Theme{
 		PrimitiveBackgroundColor:    t.Background,
-		ContrastBackgroundColor:     t.Border,
-		MoreContrastBackgroundColor: t.Border,
+		ContrastBackgroundColor:     t.Panel,
+		MoreContrastBackgroundColor: t.Menu,
 		BorderColor:                 t.Border,
 		TitleColor:                  t.Title,
 		GraphicsColor:               t.Border,
@@ -76,6 +88,8 @@ func themeDefault() *Theme {
 		Background: tcell.ColorBlack,
 		Foreground: tcell.ColorWhite,
 		Border:     tcell.ColorDarkGray,
+		Panel:      tcell.ColorNavy,
+		Menu:       tcell.ColorDarkGray,
 		Title:      tcell.ColorYellow,
 		Accent:     tcell.ColorYellow,
 		Good:       tcell.ColorGreen,
@@ -92,10 +106,12 @@ func themeHighContrast() *Theme {
 		Background: tcell.ColorBlack,
 		Foreground: tcell.ColorWhite,
 		Border:     tcell.ColorWhite,
+		Panel:      tcell.ColorNavy,
+		Menu:       tcell.NewRGBColor(0x00, 0xff, 0xff),
 		Title:      tcell.NewRGBColor(0xff, 0xff, 0x00), // pure yellow
 		Accent:     tcell.NewRGBColor(0xff, 0xff, 0x00),
 		Good:       tcell.NewRGBColor(0x00, 0xff, 0x00),
-		Bad:        tcell.NewRGBColor(0xff, 0x40, 0x40),
+		Bad:        tcell.NewRGBColor(0xff, 0x60, 0x60),
 		Warning:    tcell.NewRGBColor(0xff, 0xa5, 0x00), // orange
 		Muted:      tcell.ColorSilver,
 		Header:     tcell.NewRGBColor(0x00, 0xff, 0xff),
@@ -107,7 +123,9 @@ func themeMono() *Theme {
 		Name:       "mono",
 		Background: tcell.ColorBlack,
 		Foreground: tcell.ColorWhite,
-		Border:     tcell.ColorGray,
+		Border:     tcell.ColorDarkGray,
+		Panel:      tcell.NewRGBColor(0x44, 0x44, 0x44),
+		Menu:       tcell.ColorDarkGray,
 		Title:      tcell.ColorWhite,
 		Accent:     tcell.ColorWhite,
 		Good:       tcell.ColorWhite,

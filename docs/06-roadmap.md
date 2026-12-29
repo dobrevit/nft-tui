@@ -117,12 +117,11 @@ Mouse support and the deferred work list are documented in
 
 **Known follow-up work**: see [07-deferred.md](07-deferred.md). None
 of the open items are blockers — they're polish, future-proofing,
-or features deliberately deferred (e.g., theme-driven dynamic
-colour tags, multi-host fanout — that one stays out).
+or features deliberately left out, such as multi-host fanout.
 
 ## v1.1 — in progress
 
-v1.1 is released once everything here is done.
+Everything planned for v1.1 is done. It is not released yet.
 
 | #  | Item                                                                                  | Status  |
 |----|---------------------------------------------------------------------------------------|---------|
@@ -136,7 +135,7 @@ v1.1 is released once everything here is done.
 | 7  | Packet tracing (`nft monitor trace`)                                                   | done    |
 | 8  | Ruleset checks: unreachable, duplicate and never-hit rules, unused sets                | done    |
 | 9  | JSON output for `-dump`                                                                | done    |
-| 10 | Themes applied everywhere                                                              | planned |
+| 10 | Themes applied everywhere                                                              | done    |
 
 ## Out of roadmap (deferred or rejected)
 

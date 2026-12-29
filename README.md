@@ -72,7 +72,8 @@ follow-ups.
   temporary table that the kernel removes when nft-tui ends
 - **Audit log** in `$XDG_STATE_HOME/nft-tui/` — per-commit nft files plus a
   rolling `audit.log` with timestamp / UID / username / action / payload
-- **Themes** (`default`, `high-contrast`, `mono`) via `--theme`
+- **Themes** via `--theme`: `default`, `high-contrast`, and `mono`, which uses
+  no colours, only shades of gray
 - **Single static binary** (`CGO_ENABLED=0`); `.deb` / `.rpm` / `tar.gz` builds
   via goreleaser; groff man page
 
