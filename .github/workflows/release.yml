@@ -3,7 +3,8 @@
 # goreleaser reads .goreleaser.yaml at the repo root and produces:
 #   - linux/amd64 + linux/arm64 static binaries (CGO_ENABLED=0)
 #   - tar.gz archives with binary + man page + LICENSE + README + docs
-#   - .deb and .rpm packages (no libc dependency — fully static)
+#   - .deb and .rpm packages (no libc dependency — fully static), and
+#     the same as nft-tui-pprof, with the profiler compiled in
 #   - SHA-256 checksum file
 #   - SPDX-JSON SBOMs per archive (via Syft)
 #   - Keyless cosign signature + cert for the checksums file
