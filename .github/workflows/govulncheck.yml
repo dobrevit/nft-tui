@@ -31,11 +31,13 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      # Not golang/govulncheck-action: it sets up Go a second time, and
+      # with the latest stable version instead of the one in go.mod.
+      # govulncheck reports holes in the standard library of the Go it
+      # runs with, so that has to be the version releases are built with.
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+
       - name: Run govulncheck
-        # The official action installs the matching govulncheck tool
-        # and runs it across the module. Exit-non-zero on findings —
-        # which is what we want for PRs.
-        uses: golang/govulncheck-action@032d45514ae346b1db93c04b0c90b841c370344f # v1.1.0
-        with:
-          go-version-file: go.mod
-          repo-checkout: false   # checkout already done above
+        # Fails when our code calls something with a known vulnerability.
+        run: govulncheck -show version ./...
