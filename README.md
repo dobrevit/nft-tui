@@ -14,11 +14,10 @@ commit changes safely.
 
 ## Status
 
-**v1.0 ready.** All six phases of the roadmap are shipped. The full
-read → edit → dry-run → commit → snapshot → restore loop works
-end-to-end against the real kernel; see
-[docs/06-roadmap.md](docs/06-roadmap.md#v10---ready) for the release
-summary and [docs/07-deferred.md](docs/07-deferred.md) for known
+**v1.1 is released.** The full read → edit → dry-run → commit →
+snapshot → restore loop works end-to-end against the real kernel; see
+[docs/06-roadmap.md](docs/06-roadmap.md#v11--released) for what v1.1
+added and [docs/07-deferred.md](docs/07-deferred.md) for known
 follow-ups.
 
 ## Highlights
