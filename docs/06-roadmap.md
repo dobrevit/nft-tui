@@ -2,8 +2,8 @@
 
 Phased so each phase delivers a usable artefact, not just plumbing.
 
-> **v1.0 is out** — phases 1–6 are shipped, see the
-> [v1.0 release summary](#v10--ready). Work is now on [v1.1](#v11--in-progress).
+> **v1.1 is out** — see [what it added](#v11--released). Phases 1–6
+> made up v1.0, see the [v1.0 release summary](#v10--ready).
 
 ## Phase 1 — Design ✅ shipped
 
@@ -119,23 +119,24 @@ Mouse support and the deferred work list are documented in
 of the open items are blockers — they're polish, future-proofing,
 or features deliberately left out, such as multi-host fanout.
 
-## v1.1 — in progress
+## v1.1 — released
 
-Everything planned for v1.1 is done. It is not released yet.
+Everything planned for v1.1 is in v1.1.0. Item 0 was released earlier,
+in v1.0.8.
 
-| #  | Item                                                                                  | Status  |
-|----|---------------------------------------------------------------------------------------|---------|
-| 0  | Commits roll back unless confirmed; an edit never hits another rule                    | in v1.0.8 |
-| 1  | Readable rules: NAT targets, named objects, marks, `fib`, … as nft prints them         | done    |
-| 2  | Edit the elements of sets and maps: add, change, delete                                | done    |
-| 3  | Manage tables, chains, sets and maps: create, delete, flush; change a chain's policy   | done    |
-| 4  | Move, copy and disable rules; toggle a rule's counter                                  | done    |
-| 5  | Undo the last commit; browse history from the audit log                                | done    |
-| 6  | Save to `/etc/nftables.conf`, show when the live rules differ from it, and the diff    | done    |
-| 7  | Packet tracing (`nft monitor trace`)                                                   | done    |
-| 8  | Ruleset checks: unreachable, duplicate and never-hit rules, unused sets                | done    |
-| 9  | JSON output for `-dump`                                                                | done    |
-| 10 | Themes applied everywhere                                                              | done    |
+| #  | Item                                                                                  |
+|----|---------------------------------------------------------------------------------------|
+| 0  | Commits roll back unless confirmed; an edit never hits another rule                   |
+| 1  | Readable rules: NAT targets, named objects, marks, `fib`, … as nft prints them        |
+| 2  | Edit the elements of sets and maps: add, change, delete                               |
+| 3  | Manage tables, chains, sets and maps: create, delete, flush; change a chain's policy  |
+| 4  | Move, copy and disable rules; toggle a rule's counter                                 |
+| 5  | Undo the last commit; browse history from the audit log                               |
+| 6  | Save to `/etc/nftables.conf`, show when the live rules differ from it, and the diff   |
+| 7  | Packet tracing (`nft monitor trace`)                                                  |
+| 8  | Ruleset checks: unreachable, duplicate and never-hit rules, unused sets               |
+| 9  | JSON output for `-dump`                                                               |
+| 10 | Themes applied everywhere                                                             |
 
 ## Out of roadmap (deferred or rejected)
 
