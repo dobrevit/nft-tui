@@ -8,7 +8,8 @@
 #   - .tar.gz archives with binary + man page + LICENSE + README
 #   - .deb and .rpm packages installing the binary + gzipped man page
 #   - the same packages as nft-tui-pprof, with the profiler compiled in
-#   - SHA-256 checksum file + signed if GPG is configured
+#   - .snap packages
+#   - SHA-256 checksum file, signed with cosign
 #
 # Phase 6.2 focuses on shipping a usable single binary; per-distro
 # polish (systemd units, polkit rules, etc.) is intentionally out of
@@ -60,11 +61,16 @@ archives:
       - LICENSE*
       - README*
       - man/nft-tui.1
-      - docs/**/*
 
 checksum:
   name_template: 'checksums.txt'
   algorithm: sha256
+  # goreleaser only uploads snaps to the Snap Store, not to the GitHub
+  # release. So they are listed here and under `release`, by name: a
+  # missing one then fails the release, which a wildcard wouldn't.
+  extra_files: &snaps
+    - glob: "dist/nft-tui_{{ .Version }}_linux_amd64.snap"
+    - glob: "dist/nft-tui_{{ .Version }}_linux_arm64.snap"
 
 # Keyless signing via Sigstore / cosign. We sign the checksums file
 # only — verifying it once gives transitive trust over every artifact
@@ -290,17 +296,17 @@ brews:
 
 # Snap package. `classic` confinement is required because nftables
 # management is a host-level capability that strict-confinement
-# can't grant. The .snap file is uploaded to the GitHub release
-# as a downloadable artefact; goreleaser doesn't push to the Snap
+# can't grant. `release.extra_files` below attaches the .snap files
+# to the GitHub release; goreleaser doesn't push to the Snap
 # Store itself — that step is interactive and needs the
 # maintainer's snapcraft login. After a release, push with:
 #
 #     snapcraft login
-#     snapcraft push --release=stable nft-tui_vX.Y.Z_amd64.snap
+#     snapcraft upload --release=stable nft-tui_X.Y.Z_linux_amd64.snap
 #
 # Users can install the artefact directly without the store:
 #
-#     snap install --dangerous --classic nft-tui_vX.Y.Z_amd64.snap
+#     snap install --dangerous --classic nft-tui_X.Y.Z_linux_amd64.snap
 snapcrafts:
   - name: nft-tui
     ids: [nft-tui]
@@ -329,6 +335,7 @@ snapcrafts:
 release:
   draft: true
   prerelease: auto
+  extra_files: *snaps
 
 snapshot:
   version_template: "{{ .Version }}-SNAPSHOT-{{ .ShortCommit }}"
