@@ -109,7 +109,9 @@ func outsideQuotes(line string, f func(string) string) string {
 	return strings.Join(parts, `"`)
 }
 
-func dropState(line string) string {
+// DropState removes what traffic changes from a line of nft syntax, such as
+// the numbers of counters.
+func DropState(line string) string {
 	return outsideQuotes(line, func(s string) string {
 		s = countState.ReplaceAllString(s, "counter")
 		s = quotaState.ReplaceAllString(s, "$1")
@@ -179,7 +181,7 @@ func (t *TableText) setText(lines []string) {
 				if expiring.MatchString(quoted.ReplaceAllString(el, "")) {
 					t.Temporary++
 				} else {
-					elements = append(elements, dropState(el))
+					elements = append(elements, DropState(el))
 				}
 			}
 			if len(elements) > 0 {
@@ -188,7 +190,7 @@ func (t *TableText) setText(lines []string) {
 			continue
 		}
 		if !countLine.MatchString(line) {
-			out = append(out, dropState(line))
+			out = append(out, DropState(line))
 		}
 	}
 	text, err := declaration(strings.Join(out, "\n"), "table")

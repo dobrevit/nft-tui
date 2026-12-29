@@ -10,14 +10,13 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
 	"github.com/rivo/tview"
 
 	"github.com/dobrevit/nft-tui/internal/config"
-	"github.com/dobrevit/nft-tui/internal/model"
+	"github.com/dobrevit/nft-tui/internal/dump"
 	"github.com/dobrevit/nft-tui/internal/nft"
 	"github.com/dobrevit/nft-tui/internal/ui"
 )
@@ -34,6 +33,7 @@ func main() {
 	var (
 		configPath   = flag.String("config", "", "config file path; default $XDG_CONFIG_HOME/nft-tui/config.toml if present")
 		dumpOnly     = flag.Bool("dump", false, "fetch the ruleset, print a summary to stdout, and exit (no TUI)")
+		jsonDump     = flag.Bool("json", false, "like -dump, but print everything as JSON, for scripts")
 		refreshEvery = flag.Duration("refresh", 2*time.Second, "live-counter refresh interval (e.g. 500ms, 5s, 0 to disable)")
 		writeMode    = flag.Bool("write", false, "enable edit/commit affordances (a / e / d keys, commit screen). Default is read-only.")
 		auditDir     = flag.String("audit-dir", nft.DefaultAuditDir(), "directory where committed nft scripts are archived")
@@ -115,8 +115,17 @@ func main() {
 		os.Exit(1) //nolint:gocritic // explicit cleanup above covers both defers
 	}
 
-	if *dumpOnly {
-		dump(rs)
+	if *dumpOnly || *jsonDump {
+		write := dump.Text
+		if *jsonDump {
+			write = dump.JSON
+		}
+		if err := write(os.Stdout, rs); err != nil {
+			_ = conn.Close()
+			closeLog()
+			fmt.Fprintf(os.Stderr, "nft-tui: %v\n", err)
+			os.Exit(1) //nolint:gocritic // explicit cleanup above covers both defers
+		}
 		return
 	}
 
@@ -280,44 +289,5 @@ func applyConfigDefaults(
 	}
 	if !explicit["save-file"] && cfg.SaveFile != nil {
 		*saveFile = *cfg.SaveFile
-	}
-}
-
-// dump prints a flat summary of the ruleset to stdout. Useful for smoke
-// testing the read path without needing a working terminal (e.g. in a netns
-// for development, or when piping the output to grep).
-func dump(rs *model.Ruleset) {
-	fmt.Printf("# ruleset fetched at %s — %d tables\n", rs.FetchedAt.Format("15:04:05"), len(rs.Tables))
-	for _, t := range rs.Tables {
-		fmt.Printf("table %s %s\n", t.Family, model.Printable(t.Name))
-		for _, c := range t.Chains {
-			if c.IsBase {
-				fmt.Printf("  chain %s { type %s hook %s priority %d; policy %s; }\n",
-					model.Printable(c.Name), c.Type, c.Hook, c.Priority, c.Policy)
-			} else {
-				fmt.Printf("  chain %s {}\n", model.Printable(c.Name))
-			}
-			for _, r := range c.Rules {
-				if r.Counter.Present {
-					fmt.Printf("    [%d] %s   # pkts=%d bytes=%d\n",
-						r.Handle, r.NFT, r.Counter.Packets, r.Counter.Bytes)
-				} else {
-					fmt.Printf("    [%d] %s\n", r.Handle, r.NFT)
-				}
-			}
-		}
-		for _, f := range t.FlowTables {
-			fmt.Printf("  flowtable %s { hook %s priority %d; devices = { %s }; }\n",
-				model.Printable(f.Name), f.Hook, f.Priority, model.Printable(strings.Join(f.Devices, ", ")))
-		}
-		for _, s := range t.Sets {
-			if s.IsMap {
-				fmt.Printf("  map %s { type %s : %s; %d elements }\n",
-					model.Printable(s.Name), s.KeyType, s.DataType, len(s.Elements))
-			} else {
-				fmt.Printf("  set %s { type %s; %d elements }\n",
-					model.Printable(s.Name), s.KeyType, len(s.Elements))
-			}
-		}
 	}
 }
